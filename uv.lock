@@ -5,13 +5,14 @@ requires-python = "==3.13.*"
 [[package]]
 name = "ai-receptionist"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "av" },
     { name = "fastapi" },
     { name = "faster-whisper" },
     { name = "kokoro-onnx" },
+    { name = "pyyaml" },
     { name = "uvicorn" },
 ]
 
@@ -22,6 +23,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.1" },
     { name = "faster-whisper", specifier = ">=1.2.1" },
     { name = "kokoro-onnx", specifier = ">=0.6.1" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "uvicorn", specifier = ">=0.57.0" },
 ]
 

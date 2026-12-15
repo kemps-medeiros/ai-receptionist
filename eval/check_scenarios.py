@@ -4,10 +4,12 @@ Usage: uv run python eval/check_scenarios.py
 """
 
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import yaml
+
+from receptionist.clock import business_day
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = {"check_availability", "book_visit", "change_visit", "update_customer", "request_human"}
@@ -27,18 +29,6 @@ SLOT = timedelta(hours=2)
 
 def load(path: str):
     return yaml.safe_load((ROOT / path).read_text())
-
-
-def business_day(today: date, offset: int) -> date:
-    """The seed's day rule: day 0 is today, or the next Monday on a weekend."""
-    while today.weekday() > 4:
-        today += timedelta(days=1)
-    step = 1 if offset > 0 else -1
-    for _ in range(abs(offset)):
-        today += timedelta(days=step)
-        while today.weekday() > 4:
-            today += timedelta(days=step)
-    return today
 
 
 def check(s: dict, seed: dict, policy: dict, profile: str) -> list[str]:
