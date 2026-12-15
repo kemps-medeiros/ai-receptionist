@@ -1,0 +1,32 @@
+# Specs e configuração do agente: privados, versionados no repo <nome>-docs
+/docs/
+/CLAUDE.md
+/.claude
+
+# Segredos
+.env
+.env.*
+!.env.example
+*.pem
+*credentials*.json
+*service-account*.json
+
+# Node
+node_modules/
+dist/
+
+# Saídas locais
+*.log
+.DS_Store
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Dados e modelos locais (gerados na primeira execução)
+/data/*.db
+/data/*.db-*
+/models/
+/build/
