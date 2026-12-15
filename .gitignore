@@ -10,6 +10,7 @@
 *.pem
 *credentials*.json
 *service-account*.json
+*token*.json
 
 # Node
 node_modules/

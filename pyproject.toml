@@ -1,0 +1,15 @@
+[project]
+name = "ai-receptionist"
+version = "0.1.0"
+description = "Voice and chat AI receptionist with human approval for out-of-policy actions"
+requires-python = "==3.13.*"
+dependencies = [
+    "anthropic>=2.21.0",
+    "fastapi>=0.168.1",
+    "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
+    "uvicorn>=0.57.0",
+]
+
+[tool.uv]
+package = false
