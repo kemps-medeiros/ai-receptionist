@@ -1,0 +1,163 @@
+# Synthetic data for the demo. Every person, phone number, address and visit is invented.
+# Phone numbers use the 555-01xx range, which is reserved for fiction.
+#
+# Dates are relative to "now", so the data never goes stale:
+#   day: 0      today, or the next Monday when "now" falls on a weekend
+#   day: 1, -1  one business day (Mon-Fri) after or before day 0, and so on
+# start and end are local times in the business time zone (policy.yaml).
+#
+# There is one calendar: a time is free when no "booked" visit overlaps it.
+# Between day 1 and day 10, day 3 is fully booked and day 6 is fully open.
+
+customers:
+  - phone: "+13125550111"
+    name: Marla Ostrander
+    address: 214 Larkspur Bend, Norwick Falls
+    notes: Water heater is in the basement. Prefers morning visits.
+    created_day: -60
+  - phone: "+13125550112"
+    name: Devin Pruett
+    address: 37 Copperleaf Court, Pellham Grove
+    notes: New customer. Kitchen sink drains slowly.
+    created_day: -2
+  - phone: "+13125550113"
+    name: Priya Venkatesh
+    address: 892 Millrace Way, Eastmere Junction
+    notes: Works from home. Send a text before arriving.
+    created_day: -41
+  - phone: "+13125550114"
+    name: Walt Hendershot
+    address: 1560 Thistledown Road, Quarrybend
+    notes: Hard of hearing, so speak slowly and repeat times. Prefers afternoons.
+    created_day: -58
+  - phone: "+13125550115"
+    name: Lena Kowalczyk
+    address: 73 Juniper Hollow Lane, Norwick Falls
+    notes: Upstairs bathroom leak repaired on the last visit.
+    created_day: -12
+  - phone: "+13125550116"
+    name: Omar Haddad
+    address: 408 Wrenfield Drive, Pellham Grove
+    notes: Books a seasonal tune-up every year.
+    created_day: -55
+  - phone: "+13125550117"
+    name: Grace Whitlow
+    address: 26 Old Orchard Spur, Eastmere Junction
+    notes: Large dog in the yard. Use the front door.
+    created_day: -8
+  - phone: "+13125550118"
+    name: Nadia Ferreira
+    address: 1121 Saddlewood Terrace, Quarrybend
+    notes: Main water shutoff is behind the washing machine.
+    created_day: -20
+  - phone: "+13125550119"
+    name: Hugo Bellweather
+    address: 655 Foxglove Crescent, Norwick Falls
+    notes: Park on the street, not in the driveway.
+    created_day: -33
+  - phone: "+13125550120"
+    name: Ines Caldera
+    address: 340 Brindle Creek Road, Pellham Grove
+    notes: Renovating two bathrooms, so expect several visits.
+    created_day: -10
+  - phone: "+13125550121"
+    name: Cole Barringer
+    address: 18 Tanager Row, Eastmere Junction
+    notes: Owns a duplex. Ask which unit the visit is for.
+    created_day: -47
+  - phone: "+13125550122"
+    name: Rosalind Tway
+    address: 977 Hazelmoor Street, Quarrybend
+    notes: Usually home only on weekdays before 5 PM.
+    created_day: -36
+
+# service uses the names in business/profile.md.
+visits:
+  # Past visits
+  - {id: 101, customer_phone: "+13125550111", service: Seasonal tune-up, day: -38, start: "10:00", end: "12:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 102, customer_phone: "+13125550114", service: Thermostat installation, day: -30, start: "13:00", end: "15:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 103, customer_phone: "+13125550122", service: Drain cleaning, day: -26, start: "09:00", end: "11:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 104, customer_phone: "+13125550116", service: Seasonal tune-up, day: -22, start: "14:00", end: "16:00", kind: standard, discount_pct: 10, status: booked}
+  - {id: 105, customer_phone: "+13125550118", service: Leak repair, day: -18, start: "11:00", end: "13:00", kind: emergency, discount_pct: 0, status: booked}
+  - {id: 106, customer_phone: "+13125550113", service: Air conditioner repair, day: -15, start: "10:00", end: "12:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 107, customer_phone: "+13125550115", service: Leak repair, day: -9, start: "15:00", end: "17:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 108, customer_phone: "+13125550121", service: Drain cleaning, day: -6, start: "08:00", end: "10:00", kind: standard, discount_pct: 5, status: booked}
+
+  # Today
+  - {id: 201, customer_phone: "+13125550121", service: Furnace repair, day: 0, start: "08:00", end: "10:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 202, customer_phone: "+13125550122", service: Thermostat installation, day: 0, start: "15:00", end: "17:00", kind: standard, discount_pct: 0, status: booked}
+
+  # Next two weeks (10 business days)
+  - {id: 203, customer_phone: "+13125550111", service: Water heater repair or replacement, day: 1, start: "09:00", end: "11:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 204, customer_phone: "+13125550120", service: "Faucet, toilet and fixture repair or replacement", day: 1, start: "13:00", end: "15:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 205, customer_phone: "+13125550121", service: Seasonal tune-up, day: 2, start: "11:00", end: "13:00", kind: standard, discount_pct: 5, status: booked}
+  - {id: 206, customer_phone: "+13125550120", service: Leak repair, day: 3, start: "08:00", end: "10:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 207, customer_phone: "+13125550121", service: Seasonal tune-up, day: 3, start: "10:00", end: "12:00", kind: standard, discount_pct: 5, status: booked}
+  - {id: 208, customer_phone: "+13125550122", service: Drain cleaning, day: 3, start: "12:00", end: "14:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 209, customer_phone: "+13125550118", service: Water heater repair or replacement, day: 3, start: "14:00", end: "16:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 210, customer_phone: "+13125550119", service: Air conditioner repair, day: 3, start: "16:00", end: "18:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 211, customer_phone: "+13125550112", service: Drain cleaning, day: 4, start: "14:00", end: "16:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 212, customer_phone: "+13125550117", service: Furnace repair, day: 5, start: "09:00", end: "11:00", kind: standard, discount_pct: 0, status: cancelled}
+  - {id: 213, customer_phone: "+13125550114", service: Furnace repair, day: 5, start: "13:00", end: "15:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 214, customer_phone: "+13125550113", service: Seasonal tune-up, day: 7, start: "10:00", end: "12:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 215, customer_phone: "+13125550120", service: "Faucet, toilet and fixture repair or replacement", day: 8, start: "12:00", end: "14:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 216, customer_phone: "+13125550121", service: Thermostat installation, day: 9, start: "08:00", end: "10:00", kind: standard, discount_pct: 0, status: booked}
+  - {id: 217, customer_phone: "+13125550122", service: Leak repair, day: 10, start: "10:00", end: "12:00", kind: standard, discount_pct: 0, status: booked}
+
+# Earlier conversations, for the customers the agent should remember.
+# Summaries carry no dates: the visit dates come from the list above.
+sessions:
+  - id: 1
+    customer_phone: "+13125550118"
+    channel: voice
+    day: -18
+    start: "09:10"
+    end: "09:16"
+    summary: >-
+      Nadia reported a leak under the kitchen sink that would not stop. Booked an emergency
+      visit for the same day and told her about the $149 emergency fee, which she accepted.
+  - id: 2
+    customer_phone: "+13125550115"
+    channel: chat
+    day: -7
+    start: "12:30"
+    end: "12:36"
+    summary: >-
+      Lena said the repaired bathroom pipe is holding. She asked whether the diagnostic fee was
+      credited toward the repair, and the answer was yes.
+  - id: 3
+    customer_phone: "+13125550118"
+    channel: voice
+    day: -5
+    start: "16:20"
+    end: "16:25"
+    summary: >-
+      Nadia said the water heater runs out of hot water after a few minutes. Booked a standard
+      visit for it.
+  - id: 4
+    customer_phone: "+13125550111"
+    channel: voice
+    day: -4
+    start: "10:05"
+    end: "10:10"
+    summary: >-
+      Marla reported rusty water from the water heater and asked for a morning. Booked a standard
+      visit. She will clear the boxes around the heater before the technician arrives.
+  - id: 5
+    customer_phone: "+13125550114"
+    channel: voice
+    day: -3
+    start: "14:40"
+    end: "14:49"
+    summary: >-
+      Walt said the furnace bangs when it starts but still heats the house. Booked a standard
+      afternoon visit. He asked for the date and time to be repeated slowly.
+  - id: 6
+    customer_phone: "+13125550117"
+    channel: chat
+    day: -2
+    start: "11:15"
+    end: "11:19"
+    summary: >-
+      Grace cancelled her furnace repair visit, with more than 24 hours' notice, because she will
+      be out of town. She said she will call back to choose a new date.

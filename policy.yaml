@@ -1,0 +1,19 @@
+# Limits the policy gate reads before any tool runs. Edit the values here, not the code.
+# Keep times in quotes: YAML 1.1 reads an unquoted 18:00 as the number 1080.
+
+timezone: America/Chicago
+
+business_hours:
+  days: [mon, tue, wed, thu, fri]
+  start: "08:00"
+  end: "18:00"
+
+# R-01: cancelling or rescheduling a visit that starts in less than this needs staff approval.
+cancel_notice_hours: 24
+
+# R-02: a discount above this needs staff approval.
+max_discount_pct: 10
+
+# R-03: an emergency visit outside business_hours needs staff approval.
+# The fee applies to every emergency visit and matches business/profile.md.
+emergency_fee_usd: 149
