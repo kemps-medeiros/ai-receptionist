@@ -5,6 +5,7 @@ description = "Voice and chat AI receptionist with human approval for out-of-pol
 requires-python = "==3.13.*"
 dependencies = [
     "anthropic>=2.21.0",
+    "av>=18,<19",  # faster-whisper 1.2.1 breaks on PyAV 19 (SYSTRAN/faster-whisper#1738)
     "fastapi>=0.168.1",
     "faster-whisper>=1.2.1",
     "kokoro-onnx>=0.6.1",
