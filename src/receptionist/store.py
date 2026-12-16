@@ -14,6 +14,7 @@ from receptionist.clock import business_day
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "data" / "receptionist.db"
 SEED_PATH = ROOT / "business" / "seed.yaml"
+PHONE = r"^\+[0-9]{8,15}$"  # A caller ID: international format, no spaces.
 
 # Children first, so that dropping them in this order never breaks a foreign key.
 TABLES = ("messages", "audit_log", "approvals", "visits", "sessions", "customers")

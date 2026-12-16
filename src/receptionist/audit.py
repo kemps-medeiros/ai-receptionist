@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 
 from receptionist.clock import Clock
+from receptionist.events import bus
 
 
 def record(
@@ -26,7 +27,8 @@ def record(
     """Log one tool call (actor "agent") or one staff decision (actor "staff:<name>").
 
     Commits the connection, so changes the tool left uncommitted are saved together with their
-    log row. If either destination fails, the row and those changes are rolled back.
+    log row. If either destination fails, the row and those changes are rolled back. Once saved, the
+    row goes to the open pages.
     """
     row = {
         "ts": clock.now().isoformat(),
@@ -46,6 +48,7 @@ def record(
         ).lastrowid
         with _jsonl_path(conn).open("a", encoding="utf-8") as file:
             file.write(_json({"id": row_id, **row}) + "\n")
+    bus.publish({"type": "audit", "entry": {"id": row_id, **row}})
 
 
 def _json(value: dict) -> str:

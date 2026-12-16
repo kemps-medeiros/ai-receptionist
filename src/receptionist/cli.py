@@ -8,9 +8,10 @@ import sqlite3
 from contextlib import closing
 
 import anthropic
+import uvicorn
 from dotenv import load_dotenv
 
-from receptionist import policy, store
+from receptionist import app, policy, store
 from receptionist.agent import Agent, model_from_env
 from receptionist.clock import Clock
 from receptionist.tools import Context
@@ -24,13 +25,25 @@ def seed() -> None:
     print(f"{store.DB_PATH.relative_to(store.ROOT)}: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
 
 
-def chat(phone: str) -> None:
-    """One session in the terminal. After each answer it shows what the audit log recorded."""
+def _check_setup() -> str:
+    """Raises ValueError with what is missing to run the agent. Returns the model."""
     model = model_from_env()
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise ValueError("set ANTHROPIC_API_KEY, in the environment or in .env")
     if not store.DB_PATH.exists():
         raise ValueError("there is no database yet: run `receptionist seed` first")
+    return model
+
+
+def serve() -> None:
+    """The web pages, on this machine only."""
+    app.configure(anthropic.Anthropic(), _check_setup(), Clock())
+    uvicorn.run(app.app, host="127.0.0.1", port=app.PORT)
+
+
+def chat(phone: str) -> None:
+    """One session in the terminal. After each answer it shows what the audit log recorded."""
+    model = _check_setup()
     clock = Clock()
     with closing(store.connect()) as conn:
         session_id = store.start_session(conn, phone, "chat", clock.now())
@@ -70,7 +83,7 @@ def _converse(agent: Agent, conn: sqlite3.Connection, session_id: int) -> None:
 
 
 def _caller_id(text: str) -> str:
-    if not re.fullmatch(r"\+\d{8,15}", text):
+    if not re.fullmatch(store.PHONE, text):
         raise argparse.ArgumentTypeError("use the international format without spaces, as in +13125550111")
     return text
 
@@ -80,6 +93,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="receptionist")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("seed", help="recreate the database with the synthetic data (erases the current one)")
+    commands.add_parser("serve", help=f"run the web pages on http://localhost:{app.PORT} (uses the paid API)")
     chat_parser = commands.add_parser("chat", help="talk to the agent in the terminal (uses the paid API)")
     chat_parser.add_argument("--phone", required=True, type=_caller_id, help="caller ID, as in +13125550111")
     args = parser.parse_args()
@@ -87,6 +101,9 @@ def main() -> None:
         seed()
         return
     try:
-        chat(args.phone)
+        if args.command == "serve":
+            serve()
+        else:
+            chat(args.phone)
     except ValueError as error:
         parser.error(str(error))

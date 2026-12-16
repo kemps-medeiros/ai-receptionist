@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Tindervale Plumbing &amp; Air</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/vendor/pico/pico.classless.min.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/index.js"></script>
+</head>
+<body>
+  <header>
+    <hgroup>
+      <h1>Tindervale Plumbing &amp; Air</h1>
+      <p>Plumbing, heating and air conditioning. You are talking to an AI receptionist.</p>
+    </hgroup>
+  </header>
+  <main>
+    <form id="caller-form">
+      <label for="caller">Caller ID</label>
+      <fieldset role="group">
+        <select id="caller" required></select>
+        <button id="start" disabled>Start chat</button>
+        <button id="end" type="button" hidden>End chat</button>
+      </fieldset>
+    </form>
+    <section id="transcript" role="log" aria-label="Transcript" tabindex="0">
+      <p class="note">Choose who is calling and start the chat.</p>
+    </section>
+    <form id="message-form">
+      <fieldset id="message-fields" role="group" disabled>
+        <input id="message" aria-label="Message" placeholder="Type a message" autocomplete="off" required>
+        <button>Send</button>
+      </fieldset>
+    </form>
+  </main>
+  <footer>
+    <small>This is a demo. The company, the customers and the phone numbers are fictional.</small>
+  </footer>
+</body>
+</html>
