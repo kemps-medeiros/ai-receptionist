@@ -14,7 +14,7 @@ import anthropic
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError
 from pydantic import WithJsonSchema, model_validator
 
-from receptionist import audit, policy, store
+from receptionist import approvals, audit, policy, store
 from receptionist.clock import Clock
 from receptionist.policy import Decision, Policy
 
@@ -177,6 +177,10 @@ class Tool(BaseModel):
         """Check and do it, without asking the gate. The result goes to the model."""
         raise NotImplementedError
 
+    def summary(self, ctx: Context) -> str:
+        """What staff are asked to approve. Only the tools that can need approval have one."""
+        raise NotImplementedError
+
 
 class CheckAvailability(Tool):
     """List the open start times on one date. Every visit takes two hours. Use it before you offer a time.
@@ -240,6 +244,10 @@ class BookVisit(Tool):
         visit_id = ctx.calendar.book(ctx.customer_phone, start=self.start, end=end, **visit)
         return {"status": "booked", "visit_id": visit_id, **visit, **_times(self.start)}
 
+    def summary(self, ctx: Context) -> str:
+        discount = f" with a {self.discount_pct:g}% discount" if self.discount_pct else ""
+        return f"book {self.service} ({self.kind}) for {_readable(self.start)}{discount}"
+
 
 class ChangeVisit(Tool):
     """Reschedule or cancel one of the customer's own visits.
@@ -284,6 +292,12 @@ class ChangeVisit(Tool):
             return {"status": "rescheduled", "visit_id": self.visit_id, "service": service, **_times(self.new_start)}
         ctx.calendar.cancel(self.visit_id)
         return {"status": "cancelled", "visit_id": self.visit_id, "service": service}
+
+    def summary(self, ctx: Context) -> str:
+        visit = self._visit(ctx)
+        new_time = f" to {_readable(self.new_start)}" if self.new_start else ""
+        start = datetime.fromisoformat(visit["start"])
+        return f"{self.action} {visit['service']} (visit {self.visit_id}) of {_readable(start)}{new_time}"
 
     def _visit(self, ctx: Context) -> sqlite3.Row | None:
         # Always from SQLite, which is what the gate trusts, whatever calendar is in use.
@@ -376,6 +390,8 @@ def parse(name: str, input: dict) -> Tool:
 def call(ctx: Context, name: str, input: dict) -> dict:
     """Run one tool call from the model: gate, then tool, then log. Returns the result for the model.
 
+    If the gate wants approval, the call becomes a request for staff instead of running.
+
     The logged decision is the gate's. A call that no rule stopped but that could not be done, such
     as a time already taken, is logged as "allowed" with status "failed" in the result.
     """
@@ -388,6 +404,14 @@ def call(ctx: Context, name: str, input: dict) -> dict:
         else:
             if decision.status == "pending_approval":
                 tool.check(ctx)  # Staff should not get a request that is already impossible.
+                approvals.create(
+                    ctx.conn,
+                    session_id=ctx.session_id,
+                    tool=name,
+                    input=input,
+                    rule=decision.rule,
+                    reason=decision.reason,
+                )
             result = {"status": decision.status, "executed": False}
         if decision.rule:
             result |= {"rule": decision.rule, "reason": decision.reason}
@@ -423,6 +447,10 @@ def _check_time(ctx: Context, start: datetime, kind: str, *, ignore: int | None 
 
 def _times(start: datetime) -> dict:
     return {"start": _text(start), "end": _text(start + VISIT_LENGTH), "weekday": f"{start:%A}"}
+
+
+def _readable(moment: datetime) -> str:
+    return f"{moment:%Y-%m-%d at %H:%M}"
 
 
 def _text(moment: datetime) -> str:
