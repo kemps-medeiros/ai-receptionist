@@ -195,6 +195,9 @@ class CheckAvailability(Tool):
         return policy.check_availability()
 
     def run(self, ctx: Context) -> dict:
+        today = ctx.clock.now().date()
+        if self.date < today:  # An empty list would read as a fully booked day.
+            raise ToolError(f"That date is in the past. Today is {today}.")
         midnight = datetime.combine(self.date, time())
         busy = ctx.calendar.busy(midnight, midnight + timedelta(days=1))
         starts = [midnight + timedelta(hours=hour) for hour in range(24)]
