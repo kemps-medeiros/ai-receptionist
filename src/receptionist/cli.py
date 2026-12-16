@@ -1,10 +1,19 @@
 """Command line: uv run receptionist <command>."""
 
 import argparse
+import json
+import os
+import re
+import sqlite3
 from contextlib import closing
 
-from receptionist import store
+import anthropic
+from dotenv import load_dotenv
+
+from receptionist import policy, store
+from receptionist.agent import Agent, model_from_env
 from receptionist.clock import Clock
+from receptionist.tools import Context
 
 
 def seed() -> None:
@@ -15,9 +24,69 @@ def seed() -> None:
     print(f"{store.DB_PATH.relative_to(store.ROOT)}: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
 
 
+def chat(phone: str) -> None:
+    """One session in the terminal. After each answer it shows what the audit log recorded."""
+    model = model_from_env()
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise ValueError("set ANTHROPIC_API_KEY, in the environment or in .env")
+    if not store.DB_PATH.exists():
+        raise ValueError("there is no database yet: run `receptionist seed` first")
+    clock = Clock()
+    with closing(store.connect()) as conn:
+        session_id = store.start_session(conn, phone, "chat", clock.now())
+        agent = Agent(anthropic.Anthropic(), model, Context.for_session(conn, clock, policy.load(), session_id))
+        print(f"Session {session_id}, {phone}, {model}, {clock.now():%A %Y-%m-%d %H:%M}. Ctrl+D ends it.")
+        try:
+            _converse(agent, conn, session_id)
+        except (EOFError, KeyboardInterrupt):
+            print()
+        try:
+            summary = agent.close()
+        except anthropic.APIError as error:
+            summary = None
+            print(f"[the summary was not saved: {error}]")
+        print(f"Summary: {summary or 'none'}\n{agent.usage}")
+
+
+def _converse(agent: Agent, conn: sqlite3.Connection, session_id: int) -> None:
+    """Runs until input() raises EOFError or KeyboardInterrupt."""
+    logged = 0
+    while True:
+        text = input("You: ").strip()
+        if not text:
+            continue
+        print("Agent: ", end="")
+        try:
+            for piece in agent.reply(text):
+                print(piece, end="", flush=True)
+        except anthropic.APIError as error:
+            print(f"[API error, please try again: {error}]", end="")
+        print()
+        for row in conn.execute("SELECT * FROM audit_log WHERE session_id = ? AND id > ?", (session_id, logged)):
+            logged = row["id"]
+            status = json.loads(row["result"])["status"]
+            rule = f" {row['rule']}" if row["rule"] else ""
+            print(f"  [{row['tool']} {row['input']}: {row['decision']}{rule}, result: {status}]")
+
+
+def _caller_id(text: str) -> str:
+    if not re.fullmatch(r"\+\d{8,15}", text):
+        raise argparse.ArgumentTypeError("use the international format without spaces, as in +13125550111")
+    return text
+
+
 def main() -> None:
+    load_dotenv(store.ROOT / ".env")  # What is already in the environment wins.
     parser = argparse.ArgumentParser(prog="receptionist")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("seed", help="recreate the database with the synthetic data (erases the current one)")
-    parser.parse_args()
-    seed()
+    chat_parser = commands.add_parser("chat", help="talk to the agent in the terminal (uses the paid API)")
+    chat_parser.add_argument("--phone", required=True, type=_caller_id, help="caller ID, as in +13125550111")
+    args = parser.parse_args()
+    if args.command == "seed":
+        seed()
+        return
+    try:
+        chat(args.phone)
+    except ValueError as error:
+        parser.error(str(error))

@@ -104,6 +104,15 @@ def reset(conn: sqlite3.Connection, now: datetime) -> None:
         _load(conn, seed, now)
 
 
+def start_session(conn: sqlite3.Connection, phone: str, channel: str, now: datetime) -> int:
+    """Open a session for a caller ID and return its number."""
+    with conn:
+        return conn.execute(
+            "INSERT INTO sessions (customer_phone, channel, started_at) VALUES (?, ?, ?)",
+            (phone, channel, now.isoformat()),
+        ).lastrowid
+
+
 def _load(conn: sqlite3.Connection, seed: dict, now: datetime) -> None:
     def at(day: int, time: str) -> str:
         return f"{business_day(now.date(), day)}T{time}"
