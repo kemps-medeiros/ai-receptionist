@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import anthropic
 
-from receptionist import tools
+from receptionist import prompt, tools
 
 OPUS, HAIKU = "claude-opus-5-5", "claude-haiku-5-5"
 MODELS = (OPUS, HAIKU)
@@ -68,13 +68,9 @@ class Usage:
 
 
 class Agent:
-    """One session with one customer.
+    """One session with one customer. Call close() when it ends, so the next one can remember it."""
 
-    `system` must be the same text in every session, so that it can be cached. What is known about
-    the customer goes in the first message instead.
-    """
-
-    def __init__(self, client: anthropic.Anthropic, model: str, system: str, ctx: tools.Context):
+    def __init__(self, client: anthropic.Anthropic, model: str, ctx: tools.Context):
         self.usage = Usage()
         self._client = client
         self._ctx = ctx
@@ -87,7 +83,13 @@ class Agent:
             "tools": tools.schemas(),
             "tool_choice": {"type": "auto"},
             # Tools come before the system prompt in the cached prefix, so this covers both.
-            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            "system": [
+                {
+                    "type": "text",
+                    "text": prompt.system_prompt(ctx.policy),
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
         }
         if model == OPUS:  # If Opus declines, the API retries on another model. Haiku has no such option.
             self._request |= {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
@@ -98,7 +100,13 @@ class Agent:
         Read it to the end: the answer is saved only then. API errors are raised, and the next call
         can go on from there.
         """
-        self._add("user", text)
+        if self._history:
+            self._add("user", text)
+        else:
+            # The customer's record goes here and not in the system prompt, which has to stay the same
+            # in every session to be cached.
+            texts = (prompt.call_context(self._ctx), text)
+            self._add("user", [{"type": "text", "text": part} for part in texts])
         message = yield from self._stream()
         calls = 1
         while message.stop_reason == "tool_use" and calls < MAX_CALLS_PER_TURN:
@@ -119,6 +127,35 @@ class Agent:
         self._request_human(message)
         self._add("assistant", HANDOFF)
         yield f" {HANDOFF}" if _has_text(message) else HANDOFF
+
+    def close(self) -> str | None:
+        """End the session and save its summary, which the customer's next session starts with.
+
+        The end is saved first. If the API then fails, the error is raised and close() can be called
+        again. Without a conversation or a usable answer, there is no summary and it returns None.
+        """
+        now = self._ctx.clock.now().isoformat()
+        with self._ctx.conn:
+            self._ctx.conn.execute(
+                "UPDATE sessions SET ended_at = coalesce(ended_at, ?) WHERE id = ?", (now, self._ctx.session_id)
+            )
+        if not self._history:
+            return None
+        # The same request as in the conversation, so that the cached prefix is used. Only the tools
+        # are off, because nothing can be done for the customer any more.
+        request = self._request | {"tool_choice": {"type": "none"}}
+        messages = [*self._history, {"role": "user", "content": prompt.SUMMARY_REQUEST}]
+        with self._client.beta.messages.stream(**request, messages=messages) as stream:
+            message = stream.get_final_message()
+        self.usage.add(message)
+        if message.stop_reason != "end_turn" or not _has_text(message):
+            return None
+        summary = "".join(block.text for block in message.content if block.type == "text").strip()
+        with self._ctx.conn:
+            self._ctx.conn.execute(
+                "UPDATE sessions SET summary = ? WHERE id = ?", (summary, self._ctx.session_id)
+            )
+        return summary
 
     def _stream(self) -> Iterator[str]:
         """One API call. Yields its text and returns the whole message."""
