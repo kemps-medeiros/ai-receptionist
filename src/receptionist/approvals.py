@@ -2,6 +2,9 @@
 
 An approved request runs the same tool with the stored input. The gate is not asked again and the
 model takes no part, so what runs is exactly what staff saw.
+
+The customer hears about the decision in the conversation that is open, through the bus, or from the
+note on their record the next time they get in touch.
 """
 
 import json
@@ -9,6 +12,7 @@ import sqlite3
 
 from receptionist import audit
 from receptionist.clock import Clock
+from receptionist.events import bus
 from receptionist.policy import Policy
 
 
@@ -22,6 +26,29 @@ def create(conn: sqlite3.Connection, *, session_id: int, tool: str, input: dict,
         "INSERT INTO approvals (session_id, tool, input, rule, reason) VALUES (?, ?, ?, ?, ?)",
         (session_id, tool, json.dumps(input, ensure_ascii=False), rule, reason),
     )
+
+
+def pending(conn: sqlite3.Connection, clock: Clock, limits: Policy) -> list[dict]:
+    """The requests that staff have to decide on, oldest first, with the exact call that would run."""
+    from receptionist import tools  # Here because tools imports this module to create requests.
+
+    requests = []
+    for row in conn.execute("SELECT * FROM approvals WHERE status = 'pending' ORDER BY id").fetchall():
+        ctx = tools.Context.for_session(conn, clock, limits, row["session_id"])
+        customer = ctx.crm.get(ctx.customer_phone)
+        input = json.loads(row["input"])
+        requests.append(
+            {
+                "id": row["id"],
+                "rule": row["rule"],
+                "reason": row["reason"],
+                "customer": {"name": customer and customer["name"], "phone": ctx.customer_phone},
+                "summary": tools.parse(row["tool"], input).summary(ctx),
+                "tool": row["tool"],
+                "input": input,
+            }
+        )
+    return requests
 
 
 def approve(conn: sqlite3.Connection, clock: Clock, limits: Policy, approval_id: int, staff: str) -> dict:
@@ -40,7 +67,7 @@ def reject(conn: sqlite3.Connection, clock: Clock, limits: Policy, approval_id: 
 def _decide(
     conn: sqlite3.Connection, clock: Clock, limits: Policy, approval_id: int, staff: str, decision: str
 ) -> dict:
-    from receptionist import tools  # Here because tools imports this module to create requests.
+    from receptionist import tools
 
     try:
         # Changing the status first locks the database, so two clicks cannot run a request twice.
@@ -82,4 +109,18 @@ def _decide(
     except Exception:
         conn.rollback()
         raise
+    verdict = "approved" if decision == "approved" else "did not approve"
+    message = f"A member of staff {verdict} your request to {summary}. {outcome}"
+    bus.publish(
+        {
+            "type": "decision",
+            "phone": ctx.customer_phone,
+            "approval_id": approval_id,
+            "decision": decision,
+            "tool": request["tool"],
+            "input": input,
+            "result": result,
+            "message": message,
+        }
+    )
     return result

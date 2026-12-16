@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Staff · Tindervale Plumbing &amp; Air</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/vendor/pico/pico.classless.min.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/staff.js"></script>
+</head>
+<body>
+  <header>
+    <hgroup>
+      <h1>Staff panel</h1>
+      <p>Tindervale Plumbing &amp; Air. Decisions are logged as <strong id="staff">…</strong>.</p>
+    </hgroup>
+  </header>
+  <main>
+    <section aria-labelledby="requests-title">
+      <h2 id="requests-title">Waiting for approval</h2>
+      <p id="status" role="status"></p>
+      <div id="requests"></div>
+      <p id="empty" hidden>No requests are waiting.</p>
+    </section>
+  </main>
+  <footer>
+    <small>This is a demo. The company, the customers and the phone numbers are fictional.</small>
+  </footer>
+  <template id="request">
+    <article>
+      <header><mark class="rule"></mark> <strong class="customer"></strong> <span class="phone"></span></header>
+      <p class="summary"></p>
+      <p class="reason"></p>
+      <pre><code class="call"></code></pre>
+      <footer>
+        <button class="approve">Approve</button>
+        <button class="deny" type="reset">Deny</button>
+      </footer>
+    </article>
+  </template>
+</body>
+</html>

@@ -47,6 +47,12 @@ function receive({ type, text }) {
     transcript.scrollTop = transcript.scrollHeight;
     return;
   }
+  if (type === "notice") {
+    // What staff decided. If a message was sent meanwhile, the notice still came before it.
+    const notice = add("agent", text);
+    if (answer) answer.previousElementSibling.before(notice);
+    return;
+  }
   if (type === "error") add("note", "Something went wrong. Please send your message again.");
   if (type === "done") {
     if (!answer.textContent) answer.remove();

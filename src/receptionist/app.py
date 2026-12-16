@@ -1,24 +1,26 @@
-"""The web server: the customer's page, the chat WebSocket and the events WebSocket.
+"""The web server: the customer's page with its chat WebSocket, and the staff page with its events.
 
 It has no login, so it only listens on this machine. `receptionist serve` fills app.state and runs it.
 """
 
 import asyncio
 import logging
+import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import anthropic
-from fastapi import Depends, FastAPI, Query, WebSocket, WebSocketDisconnect, WebSocketException, status
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, WebSocketException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import State
+from starlette.requests import HTTPConnection, Request
 
-from receptionist import policy, store
+from receptionist import approvals, policy, store
 from receptionist.agent import Agent
 from receptionist.clock import Clock
 from receptionist.events import bus
@@ -39,6 +41,7 @@ def configure(client: anthropic.Anthropic, model: str, clock: Clock) -> None:
     app.state.model = model
     app.state.clock = clock
     app.state.policy = policy.load()
+    app.state.staff = os.environ.get("STAFF_NAME", "").strip() or "staff"
 
 
 @app.get("/")
@@ -55,10 +58,44 @@ def callers() -> dict:
     return {"customers": customers, "new_caller": next((p for p in NEW_CALLERS if p not in known), None)}
 
 
-def _same_machine(ws: WebSocket) -> None:
-    """Browsers let any website open a WebSocket to localhost, so check which page is asking."""
-    if urlsplit(ws.headers.get("origin", "")).hostname not in ("localhost", "127.0.0.1"):
+def _is_our_page(request: HTTPConnection) -> bool:
+    """Browsers let any website send a POST or open a WebSocket to localhost, so check which page is asking."""
+    return urlsplit(request.headers.get("origin", "")).hostname in ("localhost", "127.0.0.1")
+
+
+def _our_post(request: Request) -> None:
+    if not _is_our_page(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN)
+
+
+def _our_socket(ws: WebSocket) -> None:
+    if not _is_our_page(ws):
         raise WebSocketException(status.WS_1008_POLICY_VIOLATION)
+
+
+@app.get("/staff")
+def staff() -> FileResponse:
+    return FileResponse(STATIC / "staff.html")
+
+
+@app.get("/api/approvals")
+def pending(request: Request) -> dict:
+    """The requests waiting for a decision, and the name that goes in the log with it."""
+    state = request.app.state
+    with closing(store.connect()) as conn:
+        return {"staff": state.staff, "requests": approvals.pending(conn, state.clock, state.policy)}
+
+
+@app.post("/api/approvals/{approval_id}/{decision}", dependencies=[Depends(_our_post)])
+def decide(request: Request, approval_id: int, decision: Literal["approve", "reject"]) -> dict:
+    """The result of the tool, which is "failed" if an approved request is no longer possible."""
+    state = request.app.state
+    run = approvals.approve if decision == "approve" else approvals.reject
+    with closing(store.connect()) as conn:
+        try:
+            return run(conn, state.clock, state.policy, approval_id, state.staff)
+        except approvals.NotPending as error:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This request was already decided.") from error
 
 
 class Conversation:
@@ -80,6 +117,9 @@ class Conversation:
             yield {"type": "error"}
         yield {"type": "done"}
 
+    def staff_decided(self, decision: dict) -> None:
+        self._agent.staff_decided(decision)
+
     def close(self) -> None:
         """Save the summary for the customer's next session."""
         with closing(self._conn):
@@ -89,36 +129,55 @@ class Conversation:
                 log.warning("The summary was not saved: %s", error)
 
 
-@app.websocket("/ws/chat", dependencies=[Depends(_same_machine)])
+@app.websocket("/ws/chat", dependencies=[Depends(_our_socket)])
 async def chat(ws: WebSocket, phone: Annotated[str, Query(pattern=store.PHONE)]) -> None:
     """One conversation, from the connection until the page sends "end" or goes away.
 
-    The page sends {"type": "text", "text": ...} and gets the messages of Conversation.answer. After
-    "end", the server closes the connection once the summary is saved.
+    The page sends {"type": "text", "text": ...} and gets the messages of Conversation.answer. When
+    staff decide on a request of this customer, it also gets {"type": "notice", "text": ...}, never in
+    the middle of an answer. After "end", the server closes the connection once the summary is saved.
     """
+    turn = asyncio.Lock()  # Held while the agent answers or a notice is sent.
+
+    async def send_notices(queue: asyncio.Queue) -> None:
+        while True:
+            event = await queue.get()
+            if event["type"] != "decision" or event["phone"] != phone:
+                continue
+            async with turn:
+                try:
+                    await ws.send_json({"type": "notice", "text": event["message"]})
+                except WebSocketDisconnect:
+                    return  # Not told, so the note on the record is what remains.
+                await run(conversation.staff_decided, event)
+
     await ws.accept()
-    with ThreadPoolExecutor(max_workers=1) as thread:
+    with ThreadPoolExecutor(max_workers=1) as thread, bus.subscribe() as queue:
         run = partial(asyncio.get_running_loop().run_in_executor, thread)
         conversation = await run(Conversation, ws.app.state, phone)
+        notices = asyncio.create_task(send_notices(queue))
         try:
             while (message := await ws.receive_json()).get("type") == "text":
                 if not (text := message["text"].strip()):
                     continue
-                answer = conversation.answer(text)
-                try:
-                    while event := await run(next, answer, None):
-                        await ws.send_json(event)
-                except WebSocketDisconnect:
-                    await run(list, answer)  # The page is gone, but what the customer asked for still gets done.
-                    return
+                async with turn:
+                    answer = conversation.answer(text)
+                    try:
+                        while event := await run(next, answer, None):
+                            await ws.send_json(event)
+                    except WebSocketDisconnect:
+                        await run(list, answer)  # The page is gone, but what the customer asked for still gets done.
+                        return
         except WebSocketDisconnect:
             return
         finally:
+            async with turn:  # A notice already sent is remembered before the summary is written.
+                notices.cancel()
             await run(conversation.close)
     await ws.close()
 
 
-@app.websocket("/ws/events", dependencies=[Depends(_same_machine)])
+@app.websocket("/ws/events", dependencies=[Depends(_our_socket)])
 async def events(ws: WebSocket) -> None:
     """Everything on the bus, as it happens, for the staff page."""
 

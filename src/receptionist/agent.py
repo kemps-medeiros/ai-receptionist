@@ -103,10 +103,7 @@ class Agent:
         if self._history:
             self._add("user", text)
         else:
-            # The customer's record goes here and not in the system prompt, which has to stay the same
-            # in every session to be cached.
-            texts = (prompt.call_context(self._ctx), text)
-            self._add("user", [{"type": "text", "text": part} for part in texts])
+            self._start(text)
         message = yield from self._stream()
         calls = 1
         while message.stop_reason == "tool_use" and calls < MAX_CALLS_PER_TURN:
@@ -127,6 +124,20 @@ class Agent:
         self._request_human(message)
         self._add("assistant", HANDOFF)
         yield f" {HANDOFF}" if _has_text(message) else HANDOFF
+
+    def staff_decided(self, decision: dict) -> None:
+        """Add a decision from the bus, which the customer has just been told about, between two answers.
+
+        In the history the stored call runs again, has its real result, and the customer gets the message.
+        The model believes tool results. It ignored the decision when only the message was there.
+        """
+        if not self._history:
+            self._start()
+        call_id = f"toolu_staff_{decision['approval_id']}"
+        call = {"type": "tool_use", "id": call_id, "name": decision["tool"], "input": decision["input"]}
+        self._add("assistant", [call])
+        self._add("user", [_tool_result(call_id, {"staff_decision": decision["decision"], **decision["result"]})])
+        self._add("assistant", decision["message"])
 
     def close(self) -> str | None:
         """End the session and save its summary, which the customer's next session starts with.
@@ -157,6 +168,12 @@ class Agent:
             )
         return summary
 
+    def _start(self, *texts: str) -> None:
+        # The customer's record goes here and not in the system prompt, which has to stay the same in
+        # every session to be cached.
+        context = prompt.call_context(self._ctx)
+        self._add("user", [{"type": "text", "text": text} for text in (context, *texts)])
+
     def _stream(self) -> Iterator[str]:
         """One API call. Yields its text and returns the whole message."""
         with self._client.beta.messages.stream(**self._request, messages=self._history) as stream:
@@ -166,13 +183,7 @@ class Agent:
         return message
 
     def _run(self, block) -> dict:
-        result = tools.call(self._ctx, block.name, block.input)
-        return {
-            "type": "tool_result",
-            "tool_use_id": block.id,
-            "content": json.dumps(result, ensure_ascii=False),
-            "is_error": result["status"] == "failed",
-        }
+        return _tool_result(block.id, tools.call(self._ctx, block.name, block.input))
 
     def _request_human(self, message) -> None:
         reason = message.stop_reason
@@ -190,6 +201,15 @@ class Agent:
                 "INSERT INTO messages (session_id, role, content, ts) VALUES (?, ?, ?, ?)",
                 (self._ctx.session_id, role, text, self._ctx.clock.now().isoformat()),
             )
+
+
+def _tool_result(call_id: str, result: dict) -> dict:
+    return {
+        "type": "tool_result",
+        "tool_use_id": call_id,
+        "content": json.dumps(result, ensure_ascii=False),
+        "is_error": result["status"] == "failed",
+    }
 
 
 def _has_text(message) -> bool:

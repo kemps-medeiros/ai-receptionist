@@ -178,7 +178,10 @@ class Tool(BaseModel):
         raise NotImplementedError
 
     def summary(self, ctx: Context) -> str:
-        """What staff are asked to approve. Only the tools that can need approval have one."""
+        """What staff are asked to approve, in words that the customer can read too.
+
+        Only the tools that can need approval have one.
+        """
         raise NotImplementedError
 
 
@@ -300,7 +303,7 @@ class ChangeVisit(Tool):
         visit = self._visit(ctx)
         new_time = f" to {_readable(self.new_start)}" if self.new_start else ""
         start = datetime.fromisoformat(visit["start"])
-        return f"{self.action} {visit['service']} (visit {self.visit_id}) of {_readable(start)}{new_time}"
+        return f"{self.action} {visit['service']} of {_readable(start)}{new_time}"
 
     def _visit(self, ctx: Context) -> sqlite3.Row | None:
         # Always from SQLite, which is what the gate trusts, whatever calendar is in use.
@@ -453,7 +456,7 @@ def _times(start: datetime) -> dict:
 
 
 def _readable(moment: datetime) -> str:
-    return f"{moment:%Y-%m-%d at %H:%M}"
+    return f"{moment:%A, %B} {moment.day}, {moment.year} at {moment:%I:%M %p}".replace(" at 0", " at ")
 
 
 def _text(moment: datetime) -> str:

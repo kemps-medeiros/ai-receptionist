@@ -1,4 +1,4 @@
-/* What Pico.css does not cover: the transcript. */
+/* What Pico.css does not cover: the transcript and the requests on the staff page. */
 
 body > header,
 body > main,
@@ -58,4 +58,35 @@ body > main {
 
 button {
   white-space: nowrap;
+}
+
+/* The staff page. */
+#requests pre {
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#requests .summary {
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+#requests .reason,
+#requests .phone,
+#empty {
+  color: var(--pico-muted-color);
+}
+
+#requests article > footer {
+  display: flex;
+  gap: 0.75rem;
+}
+
+#requests article > footer button {
+  margin-bottom: 0;
+}
+
+#status:empty {
+  display: none;
 }

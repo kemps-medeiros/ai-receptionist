@@ -8,6 +8,7 @@ import pytest
 
 from receptionist import approvals, audit, policy, store, tools
 from receptionist.clock import Clock
+from receptionist.events import bus
 
 NOW = datetime(2027, 4, 5, 13, 0)  # Monday
 LATER = Clock(datetime(2027, 4, 5, 15, 30))
@@ -108,8 +109,8 @@ def test_the_customer_record_gets_a_note(ctx):
     before = ctx.crm.get(CUSTOMER)["notes"]
     approve(ctx, request(ctx, *RESCHEDULE[:2]))
     assert ctx.crm.get(CUSTOMER)["notes"] == before + (
-        "\nStaff approved this request: reschedule Water heater repair or replacement (visit 203)"
-        " of 2027-04-06 at 09:00 to 2027-04-13 at 10:00. It is done. Tell the customer."
+        "\nStaff approved this request: reschedule Water heater repair or replacement of Tuesday, April 6,"
+        " 2027 at 9:00 AM to Tuesday, April 13, 2027 at 10:00 AM. It is done. Tell the customer."
     )
 
 
@@ -123,9 +124,43 @@ def test_rejecting_changes_no_visit(ctx):
     log = rows(ctx, "audit_log")[-1]
     assert (log["decision"], log["actor"], log["rule"]) == ("rejected", "staff:Dana", "R-02")
     assert ctx.crm.get(CUSTOMER)["notes"].endswith(
-        "Staff rejected this request: book Leak repair (standard) for 2027-04-13 at 10:00 with a 15% discount."
-        " Nothing changed. Tell the customer."
+        "Staff rejected this request: book Leak repair (standard) for Tuesday, April 13, 2027 at 10:00 AM"
+        " with a 15% discount. Nothing changed. Tell the customer."
     )
+
+
+@pytest.mark.parametrize(
+    ("decide", "decision", "status", "message"),
+    [
+        (approvals.approve, "approved", "cancelled", "A member of staff approved your request to {}. It is done."),
+        (approvals.reject, "rejected", "rejected", "A member of staff did not approve your request to {}. Nothing changed."),
+    ],
+)
+def test_the_open_conversation_gets_the_decision(ctx, monkeypatch, decide, decision, status, message):
+    approval_id = request(ctx, *CANCEL[:2])
+    events = []
+    monkeypatch.setattr(bus, "publish", events.append)
+    decide(ctx.conn, LATER, ctx.policy, approval_id, "Dana")
+
+    visit = "cancel Water heater repair or replacement of Tuesday, April 6, 2027 at 9:00 AM"
+    event = events[-1]
+    assert (event["type"], event["phone"], event["message"]) == ("decision", CUSTOMER, message.format(visit))
+    assert (event["approval_id"], event["decision"]) == (approval_id, decision)
+    assert (event["tool"], event["input"], event["result"]["status"]) == (*CANCEL[:2], status)
+
+
+def test_staff_see_the_pending_requests_with_the_exact_call(ctx):
+    first, second = request(ctx, *CANCEL[:2]), request(ctx, *BOOK[:2])
+    [cancel, book] = approvals.pending(ctx.conn, ctx.clock, ctx.policy)
+
+    assert (cancel["id"], cancel["rule"], cancel["tool"], cancel["input"]) == (first, "R-01", *CANCEL[:2])
+    assert cancel["customer"] == {"name": ctx.crm.get(CUSTOMER)["name"], "phone": CUSTOMER}
+    assert cancel["reason"] == rows(ctx, "approvals")[0]["reason"]
+    assert cancel["summary"] == "cancel Water heater repair or replacement of Tuesday, April 6, 2027 at 9:00 AM"
+    assert (book["id"], book["rule"]) == (second, "R-02")
+
+    approve(ctx, first)
+    assert approvals.pending(ctx.conn, ctx.clock, ctx.policy) == [book]
 
 
 def test_an_approved_request_that_is_no_longer_possible_is_logged_as_failed(ctx):
