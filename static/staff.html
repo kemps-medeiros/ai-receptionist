@@ -24,6 +24,28 @@
       <div id="requests"></div>
       <p id="empty" hidden>No requests are waiting.</p>
     </section>
+    <section aria-labelledby="log-title">
+      <h2 id="log-title">Audit log</h2>
+      <div class="table" role="region" aria-labelledby="log-title" tabindex="0">
+        <table>
+          <thead>
+            <tr><th scope="col">Decision</th><th scope="col">Time and customer</th><th scope="col">Call and result</th></tr>
+          </thead>
+          <tbody id="log"></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="visits-title">
+      <h2 id="visits-title">Visits in the next 7 days</h2>
+      <div class="table" role="region" aria-labelledby="visits-title" tabindex="0">
+        <table>
+          <thead>
+            <tr><th scope="col">Day</th><th scope="col">Time</th><th scope="col">Service</th><th scope="col">Customer</th></tr>
+          </thead>
+          <tbody id="visits"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
   <footer>
     <small>This is a demo. The company, the customers and the phone numbers are fictional.</small>
@@ -39,6 +61,16 @@
         <button class="deny" type="reset">Deny</button>
       </footer>
     </article>
+  </template>
+  <template id="log-row">
+    <tr>
+      <td><span class="decision"></span> <small class="actor"></small></td>
+      <td><span class="time"></span> <small class="customer"></small></td>
+      <td><code class="call"></code> <small class="result"></small></td>
+    </tr>
+  </template>
+  <template id="visit-row">
+    <tr><td class="day"></td><td class="time"></td><td class="service"></td><td class="customer"></td></tr>
   </template>
 </body>
 </html>

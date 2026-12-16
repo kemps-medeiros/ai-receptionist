@@ -9,6 +9,7 @@ import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import timedelta
 from functools import partial
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import State
 from starlette.requests import HTTPConnection, Request
 
-from receptionist import approvals, policy, store
+from receptionist import approvals, audit, policy, store
 from receptionist.agent import Agent
 from receptionist.clock import Clock
 from receptionist.events import bus
@@ -29,6 +30,8 @@ from receptionist.tools import Context
 PORT = 8000
 STATIC = store.ROOT / "static"
 NEW_CALLERS = [f"+1312555{n:04}" for n in range(130, 200)]  # 555-0100 to 555-0199 are fictional numbers.
+LOG_ROWS = 50
+AGENDA = timedelta(days=7)  # Today and the six days after it.
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +99,26 @@ def decide(request: Request, approval_id: int, decision: Literal["approve", "rej
             return run(conn, state.clock, state.policy, approval_id, state.staff)
         except approvals.NotPending as error:
             raise HTTPException(status.HTTP_409_CONFLICT, "This request was already decided.") from error
+
+
+@app.get("/api/log")
+def log_rows() -> list[dict]:
+    with closing(store.connect()) as conn:
+        return audit.latest(conn, LOG_ROWS)
+
+
+@app.get("/api/visits")
+def agenda(request: Request) -> list[dict]:
+    """The booked visits of the next days, in order. Today's stay on the list after they end."""
+    today = request.app.state.clock.now().date()
+    with closing(store.connect()) as conn:
+        rows = conn.execute(
+            'SELECT visits.id, service, start, "end", kind, customer_phone, name AS customer_name'
+            " FROM visits JOIN customers ON customers.phone = customer_phone"
+            " WHERE status = 'booked' AND \"end\" > ? AND start < ? ORDER BY start, visits.id",
+            (f"{today}T00:00", f"{today + AGENDA}T00:00"),
+        )
+        return [dict(row) for row in rows]
 
 
 class Conversation:

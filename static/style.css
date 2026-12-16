@@ -1,4 +1,4 @@
-/* What Pico.css does not cover: the transcript and the requests on the staff page. */
+/* What Pico.css does not cover: the transcript and the staff page. */
 
 body > header,
 body > main,
@@ -85,6 +85,71 @@ button {
 
 #requests article > footer button {
   margin-bottom: 0;
+}
+
+.table {
+  max-height: 24rem;
+  margin-bottom: var(--pico-spacing);
+  overflow: auto;
+}
+
+.table table {
+  margin-bottom: 0;
+}
+
+.table th,
+.table td {
+  padding: 0.5rem 0.75rem;
+  vertical-align: top;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+}
+
+.table .time,
+.table .day,
+#log .decision {
+  white-space: nowrap;
+}
+
+#log code {
+  display: block;
+  min-width: 16rem;
+  padding: 0;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+#log small {
+  display: block;
+  color: var(--pico-muted-color);
+}
+
+#log [data-decision="pending_approval"] td {
+  background: color-mix(in srgb, var(--pico-mark-background-color) 35%, var(--pico-background-color));
+}
+
+#log [data-decision="denied"] td {
+  background: color-mix(in srgb, var(--pico-del-color) 15%, var(--pico-background-color));
+}
+
+#log [data-decision="pending_approval"] .decision,
+#log [data-decision="denied"] .decision {
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--pico-border-radius);
+  font-weight: 600;
+}
+
+#log [data-decision="pending_approval"] .decision {
+  background: var(--pico-mark-background-color);
+  color: var(--pico-mark-color);
+}
+
+#log [data-decision="denied"] .decision {
+  background: var(--pico-del-color);
+  color: var(--pico-background-color);
 }
 
 #status:empty {

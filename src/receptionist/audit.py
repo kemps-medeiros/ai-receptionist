@@ -51,6 +51,21 @@ def record(
     bus.publish({"type": "audit", "entry": {"id": row_id, **row}})
 
 
+def latest(conn: sqlite3.Connection, limit: int) -> list[dict]:
+    """The last rows, newest first, with the customer that each session belongs to."""
+    rows = conn.execute(
+        "SELECT audit_log.*, sessions.customer_phone, customers.name AS customer_name FROM audit_log"
+        " LEFT JOIN sessions ON sessions.id = audit_log.session_id"
+        " LEFT JOIN customers ON customers.phone = sessions.customer_phone"
+        " ORDER BY audit_log.id DESC LIMIT ?",
+        (limit,),
+    )
+    return [
+        {**dict(row), "input": json.loads(row["input"]), "result": row["result"] and json.loads(row["result"])}
+        for row in rows
+    ]
+
+
 def _json(value: dict) -> str:
     return json.dumps(value, ensure_ascii=False)
 
