@@ -30,5 +30,6 @@ __pycache__/
 # Dados e modelos locais (gerados na primeira execução)
 /data/*.db
 /data/*.db-*
+/data/*.jsonl
 /models/
 /build/
