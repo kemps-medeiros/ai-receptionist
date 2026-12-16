@@ -66,7 +66,7 @@ def book_visit(policy: Policy, *, start: datetime, end: datetime, kind: str, dis
         fired.append(
             ("R-02", f"Discount of {discount_pct:g}% is above the {policy.max_discount_pct:g}% limit.")
         )
-    if kind == "emergency" and not _in_business_hours(policy, start, end):
+    if kind == "emergency" and not in_business_hours(policy, start, end):
         fired.append(_emergency_outside_hours(policy))
     return _pending(fired)
 
@@ -88,7 +88,7 @@ def change_visit(
     if datetime.fromisoformat(visit["start"]) - now < policy.cancel_notice:
         hours = policy.cancel_notice / timedelta(hours=1)
         fired.append(("R-01", f"The visit starts in less than {hours:g} hours."))
-    if new_start and visit["kind"] == "emergency" and not _in_business_hours(policy, new_start, new_end):
+    if new_start and visit["kind"] == "emergency" and not in_business_hours(policy, new_start, new_end):
         fired.append(_emergency_outside_hours(policy))
     return _pending(fired)
 
@@ -99,7 +99,7 @@ def request_human(*, reason: str) -> Decision:
     return ALLOWED
 
 
-def _in_business_hours(policy: Policy, start: datetime, end: datetime) -> bool:
+def in_business_hours(policy: Policy, start: datetime, end: datetime) -> bool:
     """The whole visit has to fit, so one that ends after closing time is outside."""
     return (
         start.weekday() in policy.open_days
