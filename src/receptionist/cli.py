@@ -34,6 +34,11 @@ def _check_setup() -> str:
         raise ValueError("set ANTHROPIC_API_KEY, in the environment or in .env")
     if not store.DB_PATH.exists():
         raise ValueError("there is no database yet: run `receptionist seed` first")
+    if calendar_id := os.environ.get("GOOGLE_CALENDAR_ID"):
+        from receptionist import calendar_google
+
+        calendar_google.check(calendar_id)
+        print("Visits also go to Google Calendar (GOOGLE_CALENDAR_ID is set).", flush=True)
     return model
 
 

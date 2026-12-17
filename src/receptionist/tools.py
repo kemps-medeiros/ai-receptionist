@@ -4,6 +4,7 @@ No tool has a customer field. The customer is the phone number of the session, w
 reads from its own database, so the model cannot act for anyone else.
 """
 
+import os
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 from pydantic import WithJsonSchema, model_validator
 
 from receptionist import approvals, audit, policy, store
-from receptionist.clock import Clock
+from receptionist.clock import Clock, business_tz
 from receptionist.policy import Decision, Policy
 
 PROFILE_PATH = store.ROOT / "business" / "profile.md"
@@ -123,7 +124,17 @@ class Context:
         session = conn.execute("SELECT customer_phone FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if session is None:
             raise ValueError(f"there is no session {session_id}")
-        return cls(conn, clock, limits, SqliteCalendar(conn), SqliteCrm(conn), session_id, session["customer_phone"])
+        return cls(conn, clock, limits, calendar(conn), SqliteCrm(conn), session_id, session["customer_phone"])
+
+
+def calendar(conn: sqlite3.Connection) -> Calendar:
+    """SQLite, or Google Calendar on top of it when GOOGLE_CALENDAR_ID is set (RF-17)."""
+    calendar_id = os.environ.get("GOOGLE_CALENDAR_ID")
+    if not calendar_id:
+        return SqliteCalendar(conn)
+    from receptionist import calendar_google  # Here, since it imports this module.
+
+    return calendar_google.GoogleCalendar(conn, calendar_google.events_api(), calendar_id, business_tz())
 
 
 # ---------------------------------------------------------------- Input types

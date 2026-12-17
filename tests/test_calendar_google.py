@@ -148,3 +148,24 @@ def test_when_google_fails_nothing_is_saved(ctx):
     assert ctx.conn.execute("SELECT count(*) FROM visits").fetchone()[0] == before
     log = ctx.conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
     assert (log["tool"], log["decision"]) == ("book_visit", "allowed")
+
+
+def test_moving_a_visit_from_the_seed_puts_it_in_the_calendar(ctx):
+    hugos_visit = 210  # From the seed: Thursday, April 8 at 4 PM, with no event
+    ctx.calendar.move(hugos_visit, at(10), at(12))
+
+    event_id = ctx.conn.execute("SELECT calendar_event_id FROM visits WHERE id = ?", (hugos_visit,)).fetchone()[0]
+    event = ctx.calendar._events.items[event_id]
+    assert event["start"]["dateTime"] == f"{DAY}T10:00:00"
+    assert event["body"]["description"].startswith(f"Visit {hugos_visit}, ")
+    assert busy(ctx) == [(at(10), at(12))]
+
+
+def test_sessions_use_google_only_with_a_calendar_id(tmp_path, monkeypatch):
+    from receptionist import calendar_google
+
+    monkeypatch.setattr(calendar_google, "events_api", FakeEvents)
+    with closing(store.connect(tmp_path / "test.db")) as conn:
+        assert isinstance(tools.calendar(conn), tools.SqliteCalendar)
+        monkeypatch.setenv("GOOGLE_CALENDAR_ID", "calendar")
+        assert isinstance(tools.calendar(conn), GoogleCalendar)

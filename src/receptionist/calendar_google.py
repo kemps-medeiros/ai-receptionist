@@ -2,6 +2,7 @@
 
 Visits stay in SQLite, which is what the gate trusts, and each one is also an event in a real
 calendar; its ID goes in visits.calendar_event_id. Any other event in that calendar is busy time.
+The visits from the seed have no event until one is moved. Turned on by GOOGLE_CALENDAR_ID.
 
 Like SqliteCalendar, nothing here commits. Google has no transaction, though: an event is created,
 moved or deleted at once. When Google fails, the tool fails with ToolError, which also undoes the
@@ -46,6 +47,19 @@ def events_api(token_path: Path = TOKEN_PATH):
     credentials = Credentials.from_authorized_user_file(token_path, SCOPES)
     http = google_auth_httplib2.AuthorizedHttp(credentials, http=httplib2.Http(timeout=TIMEOUT))
     return build("calendar", "v3", http=http, cache_discovery=False).events()
+
+
+def check(calendar_id: str, token_path: Path = TOKEN_PATH) -> None:
+    """Raises ValueError if the calendar cannot be read now, as when the sign-in has expired."""
+    try:
+        events_api(token_path).list(calendarId=calendar_id, maxResults=1).execute(num_retries=RETRIES)
+    except GoogleAuthError as error:
+        raise ValueError(
+            f"the Google sign-in does not work anymore ({error}): run `receptionist google-auth` again,"
+            " or remove GOOGLE_CALENDAR_ID to keep the calendar in SQLite only"
+        ) from error
+    except (HttpError, OSError, httplib2.HttpLib2Error) as error:
+        raise ValueError(f"could not read the Google calendar in GOOGLE_CALENDAR_ID: {error}") from error
 
 
 def google_auth(open_browser: bool = True, token_path: Path = TOKEN_PATH) -> None:
@@ -97,30 +111,39 @@ class GoogleCalendar:
         self, phone: str, *, service: str, start: datetime, end: datetime, kind: str, discount_pct: float
     ) -> int:
         visit_id = self._sqlite.book(phone, service=service, start=start, end=end, kind=kind, discount_pct=discount_pct)
-        customer = self._conn.execute("SELECT name, address FROM customers WHERE phone = ?", (phone,)).fetchone()
-        body = {
-            "summary": f"{service}: {customer['name']}",
-            "location": customer["address"],
-            "description": f"Visit {visit_id}, {kind}. Caller ID {phone}."
-            + (f" Discount: {discount_pct:g}%." if discount_pct else ""),
-            **self._times(start, end),
-        }
-        event = self._run(self._events.insert(calendarId=self._calendar_id, body=body))
-        self._conn.execute("UPDATE visits SET calendar_event_id = ? WHERE id = ?", (event["id"], visit_id))
+        self._add_event(visit_id)
         return visit_id
 
     def move(self, visit_id: int, start: datetime, end: datetime) -> None:
         self._sqlite.move(visit_id, start, end)
         if event_id := self._event_id(visit_id):
             self._run(self._events.patch(calendarId=self._calendar_id, eventId=event_id, body=self._times(start, end)))
+        else:
+            self._add_event(visit_id)
 
     def cancel(self, visit_id: int) -> None:
         self._sqlite.cancel(visit_id)
         if event_id := self._event_id(visit_id):
             self._run(self._events.delete(calendarId=self._calendar_id, eventId=event_id), missing_ok=True)
 
+    def _add_event(self, visit_id: int) -> None:
+        """The event for a visit, from what SQLite has now, and its ID saved in the visit."""
+        visit = self._conn.execute(
+            "SELECT visits.*, name, address FROM visits JOIN customers ON phone = customer_phone WHERE visits.id = ?",
+            (visit_id,),
+        ).fetchone()
+        discount = f" Discount: {visit['discount_pct']:g}%." if visit["discount_pct"] else ""
+        body = {
+            "summary": f"{visit['service']}: {visit['name']}",
+            "location": visit["address"],
+            "description": f"Visit {visit_id}, {visit['kind']}. Caller ID {visit['customer_phone']}.{discount}",
+            **self._times(datetime.fromisoformat(visit["start"]), datetime.fromisoformat(visit["end"])),
+        }
+        event = self._run(self._events.insert(calendarId=self._calendar_id, body=body))
+        self._conn.execute("UPDATE visits SET calendar_event_id = ? WHERE id = ?", (event["id"], visit_id))
+
     def _event_id(self, visit_id: int) -> str | None:
-        """None for the visits from the seed, which are only in SQLite."""
+        """None for the visits from the seed that were never moved: they are only in SQLite."""
         row = self._conn.execute("SELECT calendar_event_id FROM visits WHERE id = ?", (visit_id,)).fetchone()
         return row and row[0]
 
