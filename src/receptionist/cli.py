@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -15,6 +16,7 @@ from receptionist import app, policy, store
 from receptionist.agent import Agent, model_from_env
 from receptionist.clock import Clock
 from receptionist.tools import Context
+from receptionist.voice.call import Voice
 
 
 def seed() -> None:
@@ -37,7 +39,12 @@ def _check_setup() -> str:
 
 def serve() -> None:
     """The web pages, on this machine only."""
-    app.configure(anthropic.Anthropic(), _check_setup(), Clock())
+    model = _check_setup()
+    print("Loading the speech models...", flush=True)
+    voice = Voice.load()
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("receptionist").setLevel(logging.INFO)  # The timings of each voice turn
+    app.configure(anthropic.Anthropic(), model, Clock(), voice)
     uvicorn.run(app.app, host="127.0.0.1", port=app.PORT)
 
 
@@ -71,7 +78,8 @@ def _converse(agent: Agent, conn: sqlite3.Connection, session_id: int) -> None:
         print("Agent: ", end="")
         try:
             for piece in agent.reply(text):
-                print(piece, end="", flush=True)
+                if isinstance(piece, str):
+                    print(piece, end="", flush=True)
         except anthropic.APIError as error:
             print(f"[API error, please try again: {error}]", end="")
         print()

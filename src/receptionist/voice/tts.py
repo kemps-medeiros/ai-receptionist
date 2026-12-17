@@ -3,7 +3,7 @@
 import io
 import re
 import wave
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 
 import numpy as np
 from kokoro_onnx import Kokoro
@@ -23,31 +23,46 @@ _ABBREVIATIONS = {"mr.", "mrs.", "ms.", "dr.", "st.", "ave.", "rd.", "blvd.", "a
 class Speaker:
     """Loads the model once. Create one per process and reuse it."""
 
-    def __init__(self) -> None:
+    def __init__(self, voice: str = VOICE) -> None:
         for path in (MODEL_PATH, VOICES_PATH):
             if not path.exists():
                 raise ValueError(f"the voice model is missing: {path.relative_to(ROOT)}")
         self._kokoro = Kokoro(str(MODEL_PATH), str(VOICES_PATH))
+        self._voice = voice
 
     def synthesize(self, sentence: str) -> bytes:
         """A 16-bit mono WAV."""
-        samples, rate = self._kokoro.create(sentence, voice=VOICE, speed=1.0, lang="en-us")
+        samples, rate = self._kokoro.create(sentence, voice=self._voice, speed=1.0, lang="en-us")
         return _wav(samples, rate)
 
 
-def split_sentences(pieces: Iterable[str]) -> Iterator[str]:
-    """Join streamed text and yield each sentence as soon as it is complete."""
-    text = ""
-    for piece in pieces:
-        text += piece
-        start = 0
-        for end in _SENTENCE_END.finditer(text):
+class SentenceSplitter:
+    """Joins streamed text and gives back each sentence as soon as it is complete."""
+
+    def __init__(self) -> None:
+        self._text = ""
+
+    def add(self, piece: str) -> list[str]:
+        """The sentences that this piece completes."""
+        self._text += piece
+        sentences, start = [], 0
+        for end in _SENTENCE_END.finditer(self._text):
             if (end[1] or "").lower() in _ABBREVIATIONS:
                 continue
-            yield from _speakable(text[start : end.end()])
+            sentences += _speakable(self._text[start : end.end()])
             start = end.end()
-        text = text[start:]
-    yield from _speakable(text)
+        self._text = self._text[start:]
+        return sentences
+
+    def end(self) -> list[str]:
+        """What is left, as the last sentence: the text has ended, or paused for a tool call."""
+        text, self._text = self._text, ""
+        return list(_speakable(text))
+
+
+def split_sentences(text: str) -> list[str]:
+    splitter = SentenceSplitter()
+    return splitter.add(text) + splitter.end()
 
 
 def _speakable(text: str) -> Iterator[str]:

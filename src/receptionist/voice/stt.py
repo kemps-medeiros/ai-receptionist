@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 
+import av
 from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 from faster_whisper.vad import VadOptions, get_speech_timestamps
@@ -15,6 +16,10 @@ from receptionist.store import ROOT
 MODELS_DIR = ROOT / "models" / "whisper"
 COMPUTE_TYPES = {"cpu": "int8", "cuda": "int8_float16"}
 SPEECH_THRESHOLD = 0.3  # The default, 0.5, misses quiet speech.
+
+
+class NotAudio(ValueError):
+    """What was received is not an audio file."""
 
 
 class Transcriber:
@@ -36,7 +41,10 @@ class Transcriber:
 
     def transcribe(self, wav: bytes) -> str:
         """The text of one utterance, or "" when there is no speech in it."""
-        audio = decode_audio(io.BytesIO(wav))
+        try:
+            audio = decode_audio(io.BytesIO(wav))
+        except av.FFmpegError as error:
+            raise NotAudio(str(error)) from error
         # Whisper hears "You" in two seconds of silence, so check first. Its own vad_filter also cuts
         # the audio, and that lost words in recordings of a real voice.
         if not get_speech_timestamps(audio, VadOptions(threshold=SPEECH_THRESHOLD)):

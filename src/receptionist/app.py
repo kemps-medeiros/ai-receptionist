@@ -4,6 +4,7 @@ It has no login, so it only listens on this machine. `receptionist serve` fills 
 """
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import Iterator
@@ -26,6 +27,8 @@ from receptionist.agent import Agent
 from receptionist.clock import Clock
 from receptionist.events import bus
 from receptionist.tools import Context
+from receptionist.voice.call import Voice, spoken_turn
+from receptionist.voice.stt import NotAudio
 
 PORT = 8000
 STATIC = store.ROOT / "static"
@@ -39,8 +42,9 @@ app = FastAPI(title="AI Receptionist")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
-def configure(client: anthropic.Anthropic, model: str, clock: Clock) -> None:
+def configure(client: anthropic.Anthropic, model: str, clock: Clock, voice: Voice) -> None:
     app.state.client = client
+    app.state.voice = voice
     app.state.model = model
     app.state.clock = clock
     app.state.policy = policy.load()
@@ -122,26 +126,37 @@ def agenda(request: Request) -> list[dict]:
 
 
 class Conversation:
-    """One session. All of it runs in one thread, which the SQLite connection requires."""
+    """One session. All of it runs in one thread, which the SQLite connection requires.
 
-    def __init__(self, state: State, phone: str):
+    With a voice, the answers are also spoken, and the caller can speak or type.
+    """
+
+    def __init__(self, state: State, phone: str, voice: Voice | None = None):
         self._conn = store.connect()
-        session_id = store.start_session(self._conn, phone, "chat", state.clock.now())
+        self._voice = voice
+        session_id = store.start_session(self._conn, phone, "voice" if voice else "chat", state.clock.now())
         ctx = Context.for_session(self._conn, state.clock, state.policy, session_id)
         self._agent = Agent(state.client, state.model, ctx)
 
-    def answer(self, text: str) -> Iterator[dict]:
-        """The messages for the page: pieces of text, an error if the API failed, and the end."""
+    def answer(self, utterance: str | bytes) -> Iterator[dict]:
+        """The messages for the page: those of spoken_turn with a voice, else pieces of text; an error
+        if the API failed or the audio could not be read; and the end."""
         try:
-            for piece in self._agent.reply(text):
-                yield {"type": "text", "text": piece}
-        except anthropic.APIError as error:
+            if self._voice:
+                yield from spoken_turn(self._voice, self._agent.reply, utterance)
+            else:
+                for piece in self._agent.reply(utterance):
+                    if isinstance(piece, str):
+                        yield {"type": "text", "text": piece}
+        except (anthropic.APIError, NotAudio) as error:
             log.warning("The answer failed: %s", error)
             yield {"type": "error"}
         yield {"type": "done"}
 
-    def staff_decided(self, decision: dict) -> None:
+    def staff_decided(self, decision: dict) -> list[dict]:
+        """Remember the decision. With a voice, the audio of the message the caller was just shown."""
         self._agent.staff_decided(decision)
+        return list(self._voice.speak(decision["message"], "notice")) if self._voice else []
 
     def close(self) -> None:
         """Save the summary for the customer's next session."""
@@ -160,6 +175,21 @@ async def chat(ws: WebSocket, phone: Annotated[str, Query(pattern=store.PHONE)])
     staff decide on a request of this customer, it also gets {"type": "notice", "text": ...}, never in
     the middle of an answer. After "end", the server closes the connection once the summary is saved.
     """
+    await _converse(ws, phone, None)
+
+
+@app.websocket("/ws/voice", dependencies=[Depends(_our_socket)])
+async def call(ws: WebSocket, phone: Annotated[str, Query(pattern=store.PHONE)]) -> None:
+    """A call: as /ws/chat, and the page can also send what the caller said as a binary message,
+    one WAV per utterance (16 kHz mono).
+
+    Answers come as in voice.call.spoken_turn. Each {"type": "audio", ...} message is followed by a
+    binary message with its WAV. A notice is followed by its audio, with "kind": "notice".
+    """
+    await _converse(ws, phone, ws.app.state.voice)
+
+
+async def _converse(ws: WebSocket, phone: str, voice: Voice | None) -> None:
     turn = asyncio.Lock()  # Held while the agent answers or a notice is sent.
 
     async def send_notices(queue: asyncio.Queue) -> None:
@@ -172,22 +202,24 @@ async def chat(ws: WebSocket, phone: Annotated[str, Query(pattern=store.PHONE)])
                     await ws.send_json({"type": "notice", "text": event["message"]})
                 except WebSocketDisconnect:
                     return  # Not told, so the note on the record is what remains.
-                await run(conversation.staff_decided, event)
+                try:
+                    for message in await run(conversation.staff_decided, event):
+                        await _send(ws, message)
+                except WebSocketDisconnect:
+                    return
 
     await ws.accept()
     with ThreadPoolExecutor(max_workers=1) as thread, bus.subscribe() as queue:
         run = partial(asyncio.get_running_loop().run_in_executor, thread)
-        conversation = await run(Conversation, ws.app.state, phone)
+        conversation = await run(Conversation, ws.app.state, phone, voice)
         notices = asyncio.create_task(send_notices(queue))
         try:
-            while (message := await ws.receive_json()).get("type") == "text":
-                if not (text := message["text"].strip()):
-                    continue
+            while (utterance := await _receive(ws, voice is not None)) is not None:
                 async with turn:
-                    answer = conversation.answer(text)
+                    answer = conversation.answer(utterance)
                     try:
                         while event := await run(next, answer, None):
-                            await ws.send_json(event)
+                            await _send(ws, event)
                     except WebSocketDisconnect:
                         await run(list, answer)  # The page is gone, but what the customer asked for still gets done.
                         return
@@ -198,6 +230,31 @@ async def chat(ws: WebSocket, phone: Annotated[str, Query(pattern=store.PHONE)])
                 notices.cancel()
             await run(conversation.close)
     await ws.close()
+
+
+async def _receive(ws: WebSocket, audio: bool) -> str | bytes | None:
+    """What the caller said next: text, a WAV if audio is accepted, or None when the page sends "end"."""
+    while True:
+        message = await ws.receive()
+        if message["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect(message.get("code", status.WS_1000_NORMAL_CLOSURE))
+        if message.get("bytes") is not None:
+            if audio:
+                return message["bytes"]
+            continue
+        data = json.loads(message["text"])
+        if data.get("type") != "text":
+            return None
+        if text := data["text"].strip():
+            return text
+
+
+async def _send(ws: WebSocket, message: dict) -> None:
+    """JSON, and the WAV after it in a binary message if there is one."""
+    wav = message.pop("wav", None)
+    await ws.send_json(message)
+    if wav is not None:
+        await ws.send_bytes(wav)
 
 
 @app.websocket("/ws/events", dependencies=[Depends(_our_socket)])

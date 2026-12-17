@@ -67,6 +67,13 @@ class Usage:
             self.cost_usd += sum(n * price for n, price in zip(tokens, prices)) / 1_000_000
 
 
+@dataclass(frozen=True)
+class ToolUse:
+    """Yielded by Agent.reply when the model calls tools, before they run. The voice says its wait phrase."""
+
+    names: tuple[str, ...]
+
+
 class Agent:
     """One session with one customer. Call close() when it ends, so the next one can remember it."""
 
@@ -94,8 +101,8 @@ class Agent:
         if model == OPUS:  # If Opus declines, the API retries on another model. Haiku has no such option.
             self._request |= {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
-    def reply(self, text: str) -> Iterator[str]:
-        """Answer the customer, in pieces of text as the model writes them.
+    def reply(self, text: str) -> Iterator[str | ToolUse]:
+        """Answer the customer, in pieces of text as the model writes them, and a ToolUse before tools run.
 
         Read it to the end: the answer is saved only then. API errors are raised, and the next call
         can go on from there.
@@ -108,6 +115,7 @@ class Agent:
         calls = 1
         while message.stop_reason == "tool_use" and calls < MAX_CALLS_PER_TURN:
             content = _to_send_back(message.content)
+            yield ToolUse(tuple(block.name for block in content if block.type == "tool_use"))
             # Run first, add later: a tool call without its result would make the history invalid.
             results = [self._run(block) for block in content if block.type == "tool_use"]
             self._add("assistant", content)
