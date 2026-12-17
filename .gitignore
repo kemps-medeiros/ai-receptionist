@@ -33,3 +33,4 @@ __pycache__/
 /data/*.jsonl
 /models/
 /build/
+/static/script/

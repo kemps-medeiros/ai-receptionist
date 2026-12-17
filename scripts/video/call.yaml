@@ -1,0 +1,30 @@
+# The call in the video (RF-22, DT-13): a booking, a second booking that the policy holds for staff
+# (a discount above the limit, R-02), and the staff's approval, which the receptionist tells the
+# caller during the call.
+#
+#   uv run receptionist seed                       # on the day you record: {day} depends on it
+#   uv run python scripts/video/make_call.py       # the caller's lines, as WAVs
+#   uv run receptionist serve
+#
+# Then open http://localhost:8000/?script (and /staff beside it) and press "Play script".
+#
+# {day} is business day 6 of the seed, which has no visits, so both times are free.
+# Steps: `say` is a line of the caller; `approve` waits for this caller's request on /staff and
+# approves it that many seconds later; `end` ends the call.
+
+caller: "+13125550111"  # Marla Ostrander, in the seed
+pause: 1.0  # Seconds of quiet after the receptionist, before the caller's next line
+
+steps:
+  # The agent books only once the fee is accepted, so the caller accepts it up front, and agrees in
+  # advance to wait for staff: a fixed script cannot answer a question it did not expect.
+  - say: >-
+      Hi, this is Marla. I'd like to book a seasonal tune-up on {day}, at 10 AM. I know there's a
+      diagnostic fee, and that's fine.
+  - say: >-
+      Perfect, thanks. My kitchen sink is draining slowly, too. Please book a drain cleaning that
+      same afternoon at 2 PM, same fee. Could I get fifteen percent off that one, since it's my
+      second visit that day? I'm happy to wait for your staff to decide.
+  - approve: 4
+  - say: That's great, thank you so much. That's all for today. Bye!
+  - end

@@ -6,10 +6,17 @@
 // muted at all other times, so what the receptionist says never goes back as the caller's speech
 // (D-12). Holding the talk button (or the space bar) still works, and is all there is when
 // hands-free is off or the detector could not load.
+//
+// Script mode, for the video (RF-22): with ?script in the address, "Play script" makes the call of
+// scripts/video/call.yaml with no one at the keyboard. The caller's lines are WAVs made beforehand
+// (scripts/video/make_call.py) in a synthetic voice; each is played on the speaker, then sent on the
+// same WebSocket as speech the page heard. The microphone stays muted, and the receptionist hears,
+// thinks and talks as in any call. The script approves the request that it causes, as staff would on
+// /staff, through the same API.
 
 const $ = (id) => document.getElementById(id);
-const [callerForm, caller, start, callButton, end, callControls, talk, handsFree] =
-  ["caller-form", "caller", "start", "call", "end", "call-controls", "talk", "hands-free"].map($);
+const [callerForm, caller, start, callButton, scriptButton, end, callControls, talk, handsFree] =
+  ["caller-form", "caller", "start", "call", "script", "end", "call-controls", "talk", "hands-free"].map($);
 const [transcript, messageForm, messageFields, message] =
   ["transcript", "message-form", "message-fields", "message"].map($);
 
@@ -20,6 +27,8 @@ const DETECTOR = {
   model: "v5", positiveSpeechThreshold: 0.3, negativeSpeechThreshold: 0.25, minSpeechMs: 400, redemptionMs: 1200,
 };
 const VENDOR = "/static/vendor/vad/";
+const SCRIPT = "/static/script/";
+const scripted = new URLSearchParams(location.search).has("script");
 
 let socket = null;
 let answer = null; // The paragraph that the agent is writing.
@@ -89,6 +98,7 @@ function heard(state, samples) {
 function showOpen(open, kind) {
   caller.disabled = open;
   start.hidden = callButton.hidden = open;
+  scriptButton.hidden = open || !scripted;
   end.hidden = !open;
   end.disabled = false;
   end.textContent = kind === "call" ? "End call" : "End chat";
@@ -132,6 +142,7 @@ function receive(data) {
       add("note", "The receptionist started talking. Say that again when they are done.");
     }
     voice.speaking += 1;
+    if (data.kind === "notice") voice.notices += 1;
     update();
     return;
   }
@@ -239,8 +250,12 @@ function stopTalking() {
 }
 
 function send(blocks, rate) {
+  sendWav(wav(blocks, rate));
+}
+
+function sendWav(data) {
   add("customer pending"); // Filled in when the transcript comes.
-  socket.send(wav(blocks, rate));
+  socket.send(data);
   busy = true;
   update();
 }
@@ -255,7 +270,7 @@ async function openVoice(context) {
   const recorder = new AudioWorkletNode(context, "recorder");
   const state = {
     context, stream, microphone, blocks: [], recording: false,
-    speaking: 0, playing: Promise.resolve(), until: 0,
+    speaking: 0, playing: Promise.resolve(), until: 0, notices: 0,
     detector: null, listening: false, hearing: false, switching: Promise.resolve(), closed: false,
   };
   recorder.port.addEventListener("message", ({ data }) => {
@@ -334,11 +349,12 @@ callerForm.addEventListener("submit", (event) => {
   connect("chat");
 });
 
-callButton.addEventListener("click", async () => {
-  // Made in the click, the user's gesture, so the browser lets it play sound (autoplay policy).
+// Whether the call started. Run it from a click: the user's gesture lets the page play sound
+// (the autoplay policy), and the audio context is made before anything is awaited.
+async function startCall() {
   const context = new AudioContext();
   transcript.replaceChildren();
-  callButton.disabled = start.disabled = true;
+  callButton.disabled = start.disabled = scriptButton.disabled = true;
   try {
     voice = await openVoice(context);
   } catch (error) {
@@ -346,12 +362,112 @@ callButton.addEventListener("click", async () => {
     add("note", error.name === "NotAllowedError"
       ? "The microphone is blocked. Allow it for this page to make a call."
       : "Could not use the microphone. Check that one is connected.");
-    return;
+    return false;
   } finally {
-    callButton.disabled = start.disabled = false;
+    callButton.disabled = start.disabled = scriptButton.disabled = false;
   }
   connect("call");
-});
+  return true;
+}
+
+callButton.addEventListener("click", startCall);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Waits until test() is true, checking every 100 ms. Throws if the call ends or it takes too long.
+async function until(test, what, seconds = 120) {
+  const state = voice;
+  for (const deadline = Date.now() + seconds * 1000; !test();) {
+    if (voice !== state || socket.readyState > WebSocket.OPEN) throw new Error("the call ended");
+    if (Date.now() > deadline) throw new Error(`waited ${seconds} s for ${what}`);
+    await sleep(100);
+  }
+}
+
+// The caller's turn, once it has lasted `pause` seconds: the answer, or the notice, has been heard.
+async function callerTurn(pause) {
+  let since = null;
+  await until(() => {
+    const free = socket.readyState === WebSocket.OPEN && !busy && voice.speaking === 0 && !voice.recording;
+    since = free ? since ?? Date.now() : null;
+    return free && Date.now() - since >= pause * 1000;
+  }, "the caller's turn");
+}
+
+// A line of the caller: heard on the speaker, then sent as what the page heard.
+async function sayLine(data) {
+  busy = true; // No typing or talking while the line plays.
+  update();
+  const source = voice.context.createBufferSource();
+  source.buffer = await voice.context.decodeAudioData(data.slice(0)); // decodeAudioData takes the bytes.
+  source.connect(voice.context.destination);
+  await new Promise((resolve) => {
+    source.addEventListener("ended", resolve);
+    source.start();
+  });
+  sendWav(data);
+}
+
+// What staff would do on /staff: approve this caller's request, `wait` seconds after it shows up,
+// then wait for the receptionist to start telling the caller.
+async function approveRequest(phone, wait) {
+  let request = null;
+  for (const deadline = Date.now() + 30_000; !request; await sleep(500)) {
+    const response = await fetch("/api/approvals");
+    if (!response.ok) throw new Error(`/api/approvals: ${response.status}`);
+    request = (await response.json()).requests.find(({ customer }) => customer.phone === phone);
+    if (!request && Date.now() > deadline) throw new Error("no request on /staff for this caller");
+  }
+  await sleep(wait * 1000);
+  const notices = voice.notices;
+  const response = await fetch(`/api/approvals/${request.id}/approve`, { method: "POST" });
+  if (!response.ok) throw new Error(`approving request ${request.id}: ${response.status}`);
+  await until(() => voice.notices > notices, "the receptionist to tell the caller");
+}
+
+async function playScript() {
+  let script, lines;
+  try {
+    const response = await fetch(`${SCRIPT}script.json`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`script.json: ${response.status}`);
+    script = await response.json();
+    lines = await Promise.all(script.steps.map(async ({ wav }) => {
+      if (!wav) return null;
+      const response = await fetch(SCRIPT + wav, { cache: "no-store" });
+      if (!response.ok) throw new Error(`${wav}: ${response.status}`);
+      return response.arrayBuffer();
+    }));
+  } catch (error) {
+    console.error("script:", error);
+    add("note", "There is no script to play. Make it with: uv run python scripts/video/make_call.py");
+    return;
+  }
+  caller.value = script.caller;
+  if (caller.value !== script.caller) {
+    add("note", `The script's caller, ${script.caller}, is not in the list. Reseed the database.`);
+    return;
+  }
+  if (!(await startCall())) return;
+  handsFree.checked = false; // The detector stays paused and the microphone muted.
+  handsFree.disabled = true;
+  update();
+  try {
+    for (const [i, step] of script.steps.entries()) {
+      if (step.approve !== undefined) {
+        await approveRequest(script.caller, step.approve);
+        continue;
+      }
+      await callerTurn(script.pause);
+      if (step.end) end.click();
+      else await sayLine(lines[i]);
+    }
+  } catch (error) {
+    console.error("script:", error);
+    if (voice) add("note", `The script stopped: ${error.message}.`);
+  }
+}
+
+scriptButton.addEventListener("click", playScript);
 
 messageForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -405,7 +521,8 @@ document.addEventListener("keyup", (event) => {
 
 try {
   await loadCallers();
-  start.disabled = callButton.disabled = false;
+  start.disabled = callButton.disabled = scriptButton.disabled = false;
+  scriptButton.hidden = !scripted;
 } catch {
   add("note", "Could not load the callers. Reload the page to try again.");
 }
