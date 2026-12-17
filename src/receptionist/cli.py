@@ -49,6 +49,8 @@ def serve() -> None:
     voice = Voice.load()
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("receptionist").setLevel(logging.INFO)  # The timings of each voice turn
+    # espeak warns "words count mismatch" on most sentences; the speech is fine, the warning only hides the timings
+    logging.getLogger("phonemizer").setLevel(logging.ERROR)
     app.configure(anthropic.Anthropic(), model, Clock(), voice)
     uvicorn.run(app.app, host="127.0.0.1", port=app.PORT)
 
