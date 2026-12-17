@@ -51,9 +51,17 @@ body > main {
   text-align: center;
 }
 
-/* Before the first piece of the answer arrives. */
-#transcript .agent:empty::before {
+/* Before the first piece of the answer, or the transcript of what the caller said, arrives. */
+#transcript .agent:empty::before,
+#transcript .customer:empty::before {
   content: "…";
+}
+
+#talk {
+  width: 100%;
+  margin-top: var(--pico-spacing);
+  touch-action: none;
+  user-select: none;
 }
 
 button {

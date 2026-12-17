@@ -23,12 +23,14 @@
       <fieldset role="group">
         <select id="caller" required></select>
         <button id="start" disabled>Start chat</button>
+        <button id="call" type="button" disabled>Call</button>
         <button id="end" type="button" hidden>End chat</button>
       </fieldset>
     </form>
     <section id="transcript" role="log" aria-label="Transcript" tabindex="0">
-      <p class="note">Choose who is calling and start the chat.</p>
+      <p class="note">Choose who is calling, then start a chat or a call.</p>
     </section>
+    <button id="talk" type="button" hidden disabled>Hold to talk</button>
     <form id="message-form">
       <fieldset id="message-fields" role="group" disabled>
         <input id="message" aria-label="Message" placeholder="Type a message" autocomplete="off" required>

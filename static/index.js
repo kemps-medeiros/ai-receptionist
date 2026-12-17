@@ -1,13 +1,24 @@
-// The customer's page: one WebSocket per conversation. See `chat` in app.py for the messages.
+// The customer's page: one WebSocket per conversation, a chat (/ws/chat) or a call (/ws/voice).
+// See `chat` and `call` in app.py for the messages.
+//
+// In a call the caller holds the talk button (or the space bar) while speaking. The microphone is
+// muted at all other times, and the button cannot be held while the receptionist is speaking, so
+// what the receptionist says never goes back as the caller's speech (D-12).
 
 const $ = (id) => document.getElementById(id);
-const [callerForm, caller, start, end] = ["caller-form", "caller", "start", "end"].map($);
+const [callerForm, caller, start, callButton, end, talk] =
+  ["caller-form", "caller", "start", "call", "end", "talk"].map($);
 const [transcript, messageForm, messageFields, message] =
   ["transcript", "message-form", "message-fields", "message"].map($);
 
+const RATE = 16_000; // What the server's speech to text takes: 16 kHz mono WAV.
+const SHORTEST = 0.3; // Seconds. A shorter press is taken as a slip, not speech.
+
 let socket = null;
 let answer = null; // The paragraph that the agent is writing.
+let busy = false; // From what the caller said or typed until the server is done answering.
 let ending = false;
+let voice = null; // During a call: the audio context, the microphone and what is being played.
 
 async function loadCallers() {
   const selected = caller.value;
@@ -29,43 +40,216 @@ function add(kind, text = "") {
   return paragraph;
 }
 
-function allowTyping(allowed) {
-  messageFields.disabled = !allowed;
-  if (allowed) message.focus();
+// The caller's turn: typing, and in a call talking, once the answer is over and has been heard.
+function update() {
+  const open = socket?.readyState === WebSocket.OPEN && !ending;
+  const free = open && !busy && !(voice && (voice.speaking > 0 || voice.recording));
+  if (free && messageFields.disabled && !voice) setTimeout(() => message.focus());
+  messageFields.disabled = !free;
+  talk.disabled = !(free || voice?.recording);
+  talk.textContent = voice?.recording ? "Release to send" : voice?.speaking > 0 ? "Listening to the receptionist…" : "Hold to talk";
 }
 
-function showOpen(open) {
+function showOpen(open, kind) {
   caller.disabled = open;
-  start.hidden = open;
+  start.hidden = callButton.hidden = open;
   end.hidden = !open;
   end.disabled = false;
+  end.textContent = kind === "call" ? "End call" : "End chat";
+  talk.hidden = !(open && kind === "call");
 }
 
-function receive({ type, text }) {
+// Answers, as JSON. In a call each {"type": "audio"} is followed by its WAV, as a binary message.
+function receive(data) {
+  const { type, text } = data;
+  if (type === "transcript") {
+    const said = transcript.querySelector(".customer.pending");
+    if (text) {
+      said.textContent = text;
+      said.classList.remove("pending");
+      answer = add("agent");
+    } else {
+      said.remove();
+      add("note", "I did not hear anything. Hold the button while you talk.");
+    }
+    return;
+  }
   if (type === "text") {
     answer.textContent += text;
     transcript.scrollTop = transcript.scrollHeight;
     return;
   }
+  if (type === "audio") {
+    if (voice.recording) {
+      // A notice from staff, spoken between turns: the receptionist must not be recorded as the caller.
+      voice.recording = false;
+      voice.microphone.enabled = false;
+      voice.blocks = [];
+      add("note", "The receptionist started talking. Hold the button again when they are done.");
+    }
+    voice.speaking += 1;
+    update();
+    return;
+  }
+  if (type === "timings") {
+    console.debug("voice turn, in seconds:", data);
+    return;
+  }
   if (type === "notice") {
     // What staff decided. If a message was sent meanwhile, the notice still came before it.
     const notice = add("agent", text);
-    if (answer) answer.previousElementSibling.before(notice);
+    const asked = transcript.querySelector(".customer.pending") ?? answer?.previousElementSibling;
+    if (busy && asked) asked.before(notice);
     return;
   }
-  if (type === "error") add("note", "Something went wrong. Please send your message again.");
+  if (type === "error") add("note", "Something went wrong. Please say or send that again.");
   if (type === "done") {
-    if (!answer.textContent) answer.remove();
+    transcript.querySelector(".customer.pending")?.remove();
+    if (answer && !answer.textContent) answer.remove();
     answer = null;
-    allowTyping(!ending);
+    busy = false;
+    update();
   }
 }
 
-async function closed() {
+// One sentence of speech, played after the ones before it, in the order the server sent them.
+function play(wav) {
+  voice.playing = voice.playing.then(async () => {
+    try {
+      const buffer = await voice.context.decodeAudioData(wav);
+      const source = voice.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(voice.context.destination);
+      const at = Math.max(voice.context.currentTime, voice.until);
+      voice.until = at + buffer.duration;
+      await new Promise((resolve) => {
+        source.addEventListener("ended", resolve);
+        source.start(at);
+      });
+    } catch (error) {
+      console.error("could not play a sentence:", error);
+    } finally {
+      voice.speaking -= 1;
+      update();
+    }
+  });
+}
+
+// 16-bit mono WAV at 16 kHz, from blocks of samples at the audio context's rate.
+function wav(blocks, rate) {
+  const samples = new Float32Array(blocks.reduce((sum, block) => sum + block.length, 0));
+  let offset = 0;
+  for (const block of blocks) {
+    samples.set(block, offset);
+    offset += block.length;
+  }
+  const step = rate / RATE;
+  const length = Math.floor(samples.length / step);
+  const view = new DataView(new ArrayBuffer(44 + length * 2));
+  const text = (at, value) => [...value].forEach((char, i) => view.setUint8(at + i, char.charCodeAt(0)));
+  text(0, "RIFF");
+  view.setUint32(4, 36 + length * 2, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); // The size of the format chunk
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, RATE, true);
+  view.setUint32(28, RATE * 2, true); // Bytes per second
+  view.setUint16(32, 2, true); // Bytes per frame
+  view.setUint16(34, 16, true); // Bits per sample
+  text(36, "data");
+  view.setUint32(40, length * 2, true);
+  for (let i = 0; i < length; i++) {
+    // The mean of the samples that make up each output sample, which also filters out what 16 kHz cannot hold.
+    const from = Math.floor(i * step);
+    const to = Math.max(from + 1, Math.floor((i + 1) * step));
+    let sum = 0;
+    for (let j = from; j < to; j++) sum += samples[j];
+    const value = Math.max(-1, Math.min(1, sum / (to - from)));
+    view.setInt16(44 + i * 2, value * 0x7fff, true);
+  }
+  return view.buffer;
+}
+
+function startTalking() {
+  if (!voice || talk.disabled || voice.recording) return;
+  voice.blocks = [];
+  voice.recording = true;
+  voice.microphone.enabled = true;
+  update();
+}
+
+function stopTalking() {
+  if (!voice?.recording) return;
+  voice.recording = false;
+  voice.microphone.enabled = false;
+  const blocks = voice.blocks;
+  voice.blocks = [];
+  update();
+  const seconds = blocks.reduce((sum, block) => sum + block.length, 0) / voice.context.sampleRate;
+  if (seconds < SHORTEST) {
+    add("note", "Hold the button while you talk, and let go when you are done.");
+    return;
+  }
+  add("customer pending"); // Filled in when the transcript comes.
+  socket.send(wav(blocks, voice.context.sampleRate));
+  busy = true;
+  update();
+}
+
+async function openVoice(context) {
+  await context.audioWorklet.addModule("/static/recorder.js");
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  const [microphone] = stream.getAudioTracks();
+  microphone.enabled = false; // Muted until the caller holds the talk button.
+  const recorder = new AudioWorkletNode(context, "recorder");
+  const state = {
+    context, stream, microphone, blocks: [], recording: false,
+    speaking: 0, playing: Promise.resolve(), until: 0,
+  };
+  recorder.port.addEventListener("message", ({ data }) => {
+    if (state.recording) state.blocks.push(data);
+  });
+  recorder.port.start();
+  context.createMediaStreamSource(stream).connect(recorder);
+  recorder.connect(context.destination); // Silent; it only keeps the recorder running.
+  return state;
+}
+
+function closeVoice() {
+  if (!voice) return;
+  voice.stream.getTracks().forEach((track) => track.stop());
+  voice.context.close();
+  voice = null;
+}
+
+function connect(kind) {
+  ending = false;
+  answer = null;
+  busy = false;
+  showOpen(true, kind);
+  socket = new WebSocket(`/ws/${kind === "call" ? "voice" : "chat"}?${new URLSearchParams({ phone: caller.value })}`);
+  socket.binaryType = "arraybuffer";
+  socket.addEventListener("open", () => {
+    add("note", kind === "call"
+      ? `Call started as ${caller.selectedOptions[0].text}. Hold the button, or the space bar, while you talk.`
+      : `Chat started as ${caller.selectedOptions[0].text}.`);
+    update();
+  });
+  socket.addEventListener("message", ({ data }) => (typeof data === "string" ? receive(JSON.parse(data)) : play(data)));
+  socket.addEventListener("close", () => closed(kind));
+}
+
+async function closed(kind) {
+  transcript.querySelector(".customer.pending")?.remove();
   if (answer && !answer.textContent) answer.remove();
   answer = null;
-  allowTyping(false);
-  add("note", ending ? "The chat has ended." : "The connection was lost.");
+  busy = false;
+  closeVoice();
+  update();
+  add("note", ending ? `The ${kind} has ended.` : "The connection was lost.");
   try {
     await loadCallers();
   } catch {
@@ -76,16 +260,27 @@ async function closed() {
 
 callerForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  ending = false;
   transcript.replaceChildren();
-  showOpen(true);
-  socket = new WebSocket(`/ws/chat?${new URLSearchParams({ phone: caller.value })}`);
-  socket.addEventListener("open", () => {
-    add("note", `Chat started as ${caller.selectedOptions[0].text}.`);
-    allowTyping(true);
-  });
-  socket.addEventListener("message", ({ data }) => receive(JSON.parse(data)));
-  socket.addEventListener("close", closed);
+  connect("chat");
+});
+
+callButton.addEventListener("click", async () => {
+  // Made in the click, the user's gesture, so the browser lets it play sound (autoplay policy).
+  const context = new AudioContext();
+  transcript.replaceChildren();
+  callButton.disabled = start.disabled = true;
+  try {
+    voice = await openVoice(context);
+  } catch (error) {
+    context.close();
+    add("note", error.name === "NotAllowedError"
+      ? "The microphone is blocked. Allow it for this page to make a call."
+      : "Could not use the microphone. Check that one is connected.");
+    return;
+  } finally {
+    callButton.disabled = start.disabled = false;
+  }
+  connect("call");
 });
 
 messageForm.addEventListener("submit", (event) => {
@@ -96,7 +291,8 @@ messageForm.addEventListener("submit", (event) => {
   answer = add("agent");
   socket.send(JSON.stringify({ type: "text", text }));
   message.value = "";
-  allowTyping(false);
+  busy = true;
+  update();
 });
 
 end.addEventListener("click", () => {
@@ -104,16 +300,40 @@ end.addEventListener("click", () => {
     socket.close();
     return;
   }
+  if (voice?.recording) {
+    voice.recording = false;
+    voice.microphone.enabled = false;
+  }
   ending = true;
   end.disabled = true;
-  allowTyping(false);
-  add("note", "Ending the chat…"); // The server closes the connection after saving the summary.
+  update();
+  add("note", "Ending…"); // The server closes the connection after saving the summary.
   socket.send(JSON.stringify({ type: "end" }));
+});
+
+talk.addEventListener("pointerdown", (event) => {
+  talk.setPointerCapture(event.pointerId);
+  startTalking();
+});
+talk.addEventListener("pointerup", stopTalking);
+talk.addEventListener("pointercancel", stopTalking);
+talk.addEventListener("contextmenu", (event) => event.preventDefault()); // A long touch is not a menu.
+
+// The space bar, held anywhere but in the message box.
+document.addEventListener("keydown", (event) => {
+  if (event.code !== "Space" || !voice || event.target === message) return;
+  event.preventDefault();
+  if (!event.repeat) startTalking();
+});
+document.addEventListener("keyup", (event) => {
+  if (event.code !== "Space" || !voice || event.target === message) return;
+  event.preventDefault();
+  stopTalking();
 });
 
 try {
   await loadCallers();
-  start.disabled = false;
+  start.disabled = callButton.disabled = false;
 } catch {
   add("note", "Could not load the callers. Reload the page to try again.");
 }
