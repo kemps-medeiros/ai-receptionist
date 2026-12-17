@@ -57,9 +57,12 @@ body > main {
   content: "…";
 }
 
+#call-controls {
+  margin-top: var(--pico-spacing);
+}
+
 #talk {
   width: 100%;
-  margin-top: var(--pico-spacing);
   touch-action: none;
   user-select: none;
 }

@@ -1,18 +1,25 @@
 // The customer's page: one WebSocket per conversation, a chat (/ws/chat) or a call (/ws/voice).
 // See `chat` and `call` in app.py for the messages.
 //
-// In a call the caller holds the talk button (or the space bar) while speaking. The microphone is
-// muted at all other times, and the button cannot be held while the receptionist is speaking, so
-// what the receptionist says never goes back as the caller's speech (D-12).
+// In a call the caller talks hands-free: a voice detector in the page (vad-web, DT-06) finds where
+// they stop and sends what they said. It listens only on the caller's turn, and the microphone is
+// muted at all other times, so what the receptionist says never goes back as the caller's speech
+// (D-12). Holding the talk button (or the space bar) still works, and is all there is when
+// hands-free is off or the detector could not load.
 
 const $ = (id) => document.getElementById(id);
-const [callerForm, caller, start, callButton, end, talk] =
-  ["caller-form", "caller", "start", "call", "end", "talk"].map($);
+const [callerForm, caller, start, callButton, end, callControls, talk, handsFree] =
+  ["caller-form", "caller", "start", "call", "end", "call-controls", "talk", "hands-free"].map($);
 const [transcript, messageForm, messageFields, message] =
   ["transcript", "message-form", "message-fields", "message"].map($);
 
 const RATE = 16_000; // What the server's speech to text takes: 16 kHz mono WAV.
 const SHORTEST = 0.3; // Seconds. A shorter press is taken as a slip, not speech.
+// The voice detector's settings, from the spike (DT-06): it waits 1.2 s of silence before it sends.
+const DETECTOR = {
+  model: "v5", positiveSpeechThreshold: 0.3, negativeSpeechThreshold: 0.25, minSpeechMs: 400, redemptionMs: 1200,
+};
+const VENDOR = "/static/vendor/vad/";
 
 let socket = null;
 let answer = null; // The paragraph that the agent is writing.
@@ -47,7 +54,36 @@ function update() {
   if (free && messageFields.disabled && !voice) setTimeout(() => message.focus());
   messageFields.disabled = !free;
   talk.disabled = !(free || voice?.recording);
-  talk.textContent = voice?.recording ? "Release to send" : voice?.speaking > 0 ? "Listening to the receptionist…" : "Hold to talk";
+  if (voice?.detector) listen(free && handsFree.checked);
+  talk.textContent = voice?.recording ? "Release to send"
+    : voice?.speaking > 0 ? "Listening to the receptionist…"
+    : voice?.hearing ? "Hearing you…"
+    : voice?.listening ? "Talk now, or hold to talk"
+    : "Hold to talk";
+}
+
+// Hands-free: starts or pauses the voice detector, one change at a time, as the caller's turn
+// comes and goes. Pausing drops what it had heard so far.
+function listen(on) {
+  const state = voice;
+  if (state.listening === on) return;
+  state.listening = on;
+  state.hearing = false;
+  state.microphone.enabled = on || state.recording;
+  state.switching = state.switching.then(async () => {
+    const { detector } = state;
+    if (state.closed) return;
+    if (state.listening && !detector.listening) await detector.start();
+    else if (!state.listening && detector.listening) await detector.pause();
+  }).catch((error) => console.error("voice detector:", error));
+}
+
+// What the detector heard, as 16 kHz samples, once the caller stopped talking.
+function heard(state, samples) {
+  state.hearing = false;
+  if (voice !== state) return;
+  if (state.listening) send([samples], RATE);
+  else update();
 }
 
 function showOpen(open, kind) {
@@ -56,7 +92,11 @@ function showOpen(open, kind) {
   end.hidden = !open;
   end.disabled = false;
   end.textContent = kind === "call" ? "End call" : "End chat";
-  talk.hidden = !(open && kind === "call");
+  callControls.hidden = !(open && kind === "call");
+  if (open && kind === "call") {
+    handsFree.disabled = !voice.detector;
+    handsFree.checked = Boolean(voice.detector); // On at the start of each call, if it loaded.
+  }
 }
 
 // Answers, as JSON. In a call each {"type": "audio"} is followed by its WAV, as a binary message.
@@ -70,7 +110,9 @@ function receive(data) {
       answer = add("agent");
     } else {
       said.remove();
-      add("note", "I did not hear anything. Hold the button while you talk.");
+      add("note", voice?.listening || (voice?.detector && handsFree.checked)
+        ? "I did not catch that. Please say it again."
+        : "I did not hear anything. Hold the button while you talk.");
     }
     return;
   }
@@ -86,6 +128,8 @@ function receive(data) {
       voice.microphone.enabled = false;
       voice.blocks = [];
       add("note", "The receptionist started talking. Hold the button again when they are done.");
+    } else if (voice.hearing) {
+      add("note", "The receptionist started talking. Say that again when they are done.");
     }
     voice.speaking += 1;
     update();
@@ -191,8 +235,12 @@ function stopTalking() {
     add("note", "Hold the button while you talk, and let go when you are done.");
     return;
   }
+  send(blocks, voice.context.sampleRate);
+}
+
+function send(blocks, rate) {
   add("customer pending"); // Filled in when the transcript comes.
-  socket.send(wav(blocks, voice.context.sampleRate));
+  socket.send(wav(blocks, rate));
   busy = true;
   update();
 }
@@ -203,11 +251,12 @@ async function openVoice(context) {
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   const [microphone] = stream.getAudioTracks();
-  microphone.enabled = false; // Muted until the caller holds the talk button.
+  microphone.enabled = false; // Muted until it is the caller's turn.
   const recorder = new AudioWorkletNode(context, "recorder");
   const state = {
     context, stream, microphone, blocks: [], recording: false,
     speaking: 0, playing: Promise.resolve(), until: 0,
+    detector: null, listening: false, hearing: false, switching: Promise.resolve(), closed: false,
   };
   recorder.port.addEventListener("message", ({ data }) => {
     if (state.recording) state.blocks.push(data);
@@ -215,14 +264,34 @@ async function openVoice(context) {
   recorder.port.start();
   context.createMediaStreamSource(stream).connect(recorder);
   recorder.connect(context.destination); // Silent; it only keeps the recorder running.
+  try {
+    // It shares the page's microphone and audio context; pausing it must not stop the microphone.
+    state.detector = await vad.MicVAD.new({
+      ...DETECTOR, baseAssetPath: VENDOR, onnxWASMBasePath: VENDOR, startOnLoad: false,
+      audioContext: context, getStream: async () => stream, pauseStream: async () => {}, resumeStream: async () => stream,
+      onSpeechStart: () => {
+        state.hearing = state.listening;
+        if (voice === state) update();
+      },
+      onVADMisfire: () => {
+        state.hearing = false;
+        if (voice === state) update();
+      },
+      onSpeechEnd: (samples) => heard(state, samples),
+    });
+  } catch (error) {
+    console.error("hands-free is not available:", error);
+  }
   return state;
 }
 
 function closeVoice() {
   if (!voice) return;
-  voice.stream.getTracks().forEach((track) => track.stop());
-  voice.context.close();
+  const state = voice;
   voice = null;
+  state.closed = true;
+  state.stream.getTracks().forEach((track) => track.stop());
+  state.switching.then(() => state.detector?.destroy()).catch(() => {}).finally(() => state.context.close());
 }
 
 function connect(kind) {
@@ -233,9 +302,10 @@ function connect(kind) {
   socket = new WebSocket(`/ws/${kind === "call" ? "voice" : "chat"}?${new URLSearchParams({ phone: caller.value })}`);
   socket.binaryType = "arraybuffer";
   socket.addEventListener("open", () => {
-    add("note", kind === "call"
-      ? `Call started as ${caller.selectedOptions[0].text}. Hold the button, or the space bar, while you talk.`
-      : `Chat started as ${caller.selectedOptions[0].text}.`);
+    const who = caller.selectedOptions[0].text;
+    add("note", kind !== "call" ? `Chat started as ${who}.`
+      : voice.detector ? `Call started as ${who}. Just talk; the receptionist answers when you pause. You can also hold the button, or the space bar.`
+      : `Call started as ${who}. Hands-free could not load, so hold the button, or the space bar, while you talk.`);
     update();
   });
   socket.addEventListener("message", ({ data }) => (typeof data === "string" ? receive(JSON.parse(data)) : play(data)));
@@ -294,6 +364,8 @@ messageForm.addEventListener("submit", (event) => {
   busy = true;
   update();
 });
+
+handsFree.addEventListener("change", update);
 
 end.addEventListener("click", () => {
   if (socket.readyState !== WebSocket.OPEN) {

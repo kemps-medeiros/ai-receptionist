@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/vendor/pico/pico.classless.min.css">
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/vad/bundle.min.js"></script>
   <script type="module" src="/static/index.js"></script>
 </head>
 <body>
@@ -30,7 +31,10 @@
     <section id="transcript" role="log" aria-label="Transcript" tabindex="0">
       <p class="note">Choose who is calling, then start a chat or a call.</p>
     </section>
-    <button id="talk" type="button" hidden disabled>Hold to talk</button>
+    <div id="call-controls" hidden>
+      <button id="talk" type="button" disabled>Hold to talk</button>
+      <label><input id="hands-free" type="checkbox" role="switch" checked> Hands-free: the receptionist answers when you pause</label>
+    </div>
     <form id="message-form">
       <fieldset id="message-fields" role="group" disabled>
         <input id="message" aria-label="Message" placeholder="Type a message" autocomplete="off" required>
