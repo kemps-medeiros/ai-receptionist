@@ -104,9 +104,20 @@ def main() -> None:
     commands.add_parser("serve", help=f"run the web pages on http://localhost:{app.PORT} (uses the paid API)")
     chat_parser = commands.add_parser("chat", help="talk to the agent in the terminal (uses the paid API)")
     chat_parser.add_argument("--phone", required=True, type=_caller_id, help="caller ID, as in +13125550111")
+    auth_parser = commands.add_parser("google-auth", help="sign in to Google Calendar in the browser and save the token")
+    auth_parser.add_argument("--no-browser", action="store_true", help="only print the sign-in link")
     args = parser.parse_args()
     if args.command == "seed":
         seed()
+        return
+    if args.command == "google-auth":
+        from receptionist import calendar_google  # Only this command needs the Google libraries loaded.
+
+        try:
+            calendar_google.google_auth(open_browser=not args.no_browser)
+        except ValueError as error:
+            parser.error(str(error))
+        print(f"Saved the token in {calendar_google.TOKEN_PATH.relative_to(store.ROOT)}")
         return
     try:
         if args.command == "serve":

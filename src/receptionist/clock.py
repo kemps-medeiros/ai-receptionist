@@ -8,6 +8,10 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
+def business_tz() -> ZoneInfo:
+    return ZoneInfo(os.environ.get("BUSINESS_TZ") or "America/Chicago")
+
+
 class Clock:
     """The current time in BUSINESS_TZ, or always the same time when `frozen` is given."""
 
@@ -15,7 +19,7 @@ class Clock:
         if frozen and frozen.tzinfo:
             raise ValueError("frozen must be a local time without a time zone")
         self._frozen = frozen
-        self._tz = ZoneInfo(os.environ.get("BUSINESS_TZ") or "America/Chicago")
+        self._tz = business_tz()
 
     def now(self) -> datetime:
         return self._frozen or datetime.now(self._tz).replace(tzinfo=None, microsecond=0)
