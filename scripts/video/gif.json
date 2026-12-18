@@ -1,0 +1,19 @@
+{
+  "$comment": "The README GIF (RF-21, CA-02), cut from the raw take of record.py. src: seconds of the source video; dur: seconds in the GIF (a longer source is sped up, a shorter one holds its last frame); crop: [x, y, w, h] in source pixels (1600x900), all at 16:9. The caption goes in a bar under the picture. screenshots: assets/ name <- raw name.",
+  "source": "build/video/raw/take.webm",
+  "out": "assets/demo.gif",
+  "width": 800,
+  "fps": 12,
+  "bar": 46,
+  "scenes": [
+    { "src": [9.4, 12.0], "dur": 7.5, "crop": [0, 290, 640, 360], "caption": "A caller cancels a visit that starts in less than 24 hours" },
+    { "src": [11.6, 15.0], "dur": 2.9, "crop": [660, 176, 940, 529], "caption": "The policy holds it for staff: rule R-01 and the reason, in the log" },
+    { "src": [15.0, 18.0], "dur": 3.0, "crop": [660, 176, 940, 529], "caption": "A person approves; the log records who and when" },
+    { "src": [16.8, 19.4], "dur": 4.0, "crop": [0, 312, 640, 360], "caption": "Only then is it done, and the receptionist tells the caller" }
+  ],
+  "screenshots": {
+    "screenshot-held.png": "stage-pending.png",
+    "screenshot-approved.png": "stage-approved.png",
+    "screenshot-audit-log.png": "staff-approved.png"
+  }
+}
