@@ -16,6 +16,9 @@ from receptionist import prompt, tools
 
 OPUS, HAIKU = "claude-opus-5-5", "claude-haiku-5-5"
 MODELS = (OPUS, HAIKU)
+# Chosen by measurement (D-08, T5-03): neither model reached the 2.0 s voice latency target, so the one
+# with the best worst-run accuracy won: Opus 5.5 20/20 and 5/5, Haiku 5.5 20/20 and 4/5.
+DEFAULT_MODEL = OPUS
 
 # US$ per million tokens: input, cache write (5 minutes), cache read, output.
 # The last two are where the API can send a request that Opus 5.5 declines.
@@ -33,7 +36,7 @@ HANDOFF = "I'm sorry, I can't finish this one myself. I've asked a member of sta
 
 
 def model_from_env() -> str:
-    model = os.environ.get("RECEPTIONIST_MODEL")
+    model = os.environ.get("RECEPTIONIST_MODEL") or DEFAULT_MODEL
     if model not in MODELS:
         raise ValueError(f"set RECEPTIONIST_MODEL to one of: {', '.join(MODELS)}")
     return model
