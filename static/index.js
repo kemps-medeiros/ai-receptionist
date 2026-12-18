@@ -12,7 +12,8 @@
 // (scripts/video/make_call.py) in a synthetic voice; each is played on the speaker, then sent on the
 // same WebSocket as speech the page heard. The microphone stays muted, and the receptionist hears,
 // thinks and talks as in any call. The script approves the request that it causes, as staff would on
-// /staff, through the same API.
+// /staff, through the same API. With ?script&staff it leaves that to whoever is on /staff and waits
+// for the decision (scripts/video/record_call.py clicks Approve there).
 
 const $ = (id) => document.getElementById(id);
 const [callerForm, caller, start, callButton, scriptButton, end, callControls, talk, handsFree] =
@@ -29,6 +30,7 @@ const DETECTOR = {
 const VENDOR = "/static/vendor/vad/";
 const SCRIPT = "/static/script/";
 const scripted = new URLSearchParams(location.search).has("script");
+const staffDecides = new URLSearchParams(location.search).has("staff");
 
 let socket = null;
 let answer = null; // The paragraph that the agent is writing.
@@ -408,18 +410,31 @@ async function sayLine(data) {
   sendWav(data);
 }
 
+// This caller's pending request on /staff, or undefined.
+async function pendingRequest(phone) {
+  const response = await fetch("/api/approvals");
+  if (!response.ok) throw new Error(`/api/approvals: ${response.status}`);
+  return (await response.json()).requests.find(({ customer }) => customer.phone === phone);
+}
+
 // What staff would do on /staff: approve this caller's request, `wait` seconds after it shows up,
-// then wait for the receptionist to start telling the caller.
+// then wait for the receptionist to start telling the caller. With ?script&staff, someone on /staff
+// decides instead, and this waits for it.
 async function approveRequest(phone, wait) {
+  const notices = voice.notices;
   let request = null;
   for (const deadline = Date.now() + 30_000; !request; await sleep(500)) {
-    const response = await fetch("/api/approvals");
-    if (!response.ok) throw new Error(`/api/approvals: ${response.status}`);
-    request = (await response.json()).requests.find(({ customer }) => customer.phone === phone);
+    request = await pendingRequest(phone);
     if (!request && Date.now() > deadline) throw new Error("no request on /staff for this caller");
   }
+  if (staffDecides) {
+    for (const deadline = Date.now() + 120_000; await pendingRequest(phone); await sleep(500)) {
+      if (Date.now() > deadline) throw new Error("no one decided on /staff");
+    }
+    await until(() => voice.notices > notices, "the receptionist to tell the caller");
+    return;
+  }
   await sleep(wait * 1000);
-  const notices = voice.notices;
   const response = await fetch(`/api/approvals/${request.id}/approve`, { method: "POST" });
   if (!response.ok) throw new Error(`approving request ${request.id}: ${response.status}`);
   await until(() => voice.notices > notices, "the receptionist to tell the caller");

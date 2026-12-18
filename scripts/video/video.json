@@ -1,0 +1,24 @@
+{
+  "$comment": "The demo video (RF-22, CA-10), cut from the raw take of record_call.py. Each scene is a span of the take, [from, to] in seconds of its picture, with the sound of the same span, so the two stay together. No speech is cut: only silence between scenes, and a scene that starts after a cut shows how many seconds went. crop: [x, y, w, h] of the 1600x900 take, at 16:9. overlay: a picture shown over the scene from a second of the take until its end, when the file exists.",
+  "source": "build/video/call",
+  "out": "assets/demo.mp4",
+  "size": [1920, 1080],
+  "picture": [1728, 972],
+  "fps": 30,
+  "shown_cut_from": 0.5,
+  "scenes": [
+    { "src": [2.2, 14.35], "caption": "Marla calls to book a tune-up. Her voice is synthetic; the rest is the live app" },
+    { "src": [17.8, 19.8], "caption": "While a tool runs, a fixed line fills the silence" },
+    { "src": [23.5, 39.5], "caption": "The receptionist checks the calendar and books it: the policy allows it" },
+    { "src": [39.5, 55.15], "caption": "Then Marla asks for 15% off a second visit" },
+    { "src": [58.75, 77.0], "caption": "15% is above the 10% limit: held for staff under rule R-02, and not booked" },
+    { "src": [78.3, 82.4], "crop": [640, 100, 960, 540], "caption": "A person approves on /staff, and the log records who and when" },
+    { "src": [84.2, 101.7], "caption": "Only now is it booked, and the receptionist tells Marla during the call" },
+    { "src": [103.95, 110.0], "caption": "She recaps Marla's visits, including one booked before this call" },
+    {
+      "src": [110.0, 121.0],
+      "caption": "Both new visits are in the demo's Google Calendar",
+      "overlay": { "image": "build/video/calendar.png", "from": 110.0, "box": [720, 150, 860, 570] }
+    }
+  ]
+}
