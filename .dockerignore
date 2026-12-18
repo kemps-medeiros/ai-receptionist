@@ -1,0 +1,10 @@
+# Only what the image needs. Secrets, models, data and the private specs never go in.
+*
+!pyproject.toml
+!uv.lock
+!src/
+!business/
+!static/
+!policy.yaml
+static/script/
+**/__pycache__/

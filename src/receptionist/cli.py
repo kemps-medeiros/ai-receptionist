@@ -12,7 +12,7 @@ import anthropic
 import uvicorn
 from dotenv import load_dotenv
 
-from receptionist import app, policy, store
+from receptionist import app, policy, setup, store
 from receptionist.agent import Agent, model_from_env
 from receptionist.clock import Clock
 from receptionist.tools import Context
@@ -42,8 +42,8 @@ def _check_setup() -> str:
     return model
 
 
-def serve() -> None:
-    """The web pages, on this machine only."""
+def serve(host: str) -> None:
+    """The web pages. On this machine only, unless host says otherwise (as in the container)."""
     model = _check_setup()
     print("Loading the speech models...", flush=True)
     voice = Voice.load()
@@ -52,7 +52,7 @@ def serve() -> None:
     # espeak warns "words count mismatch" on most sentences; the speech is fine, the warning only hides the timings
     logging.getLogger("phonemizer").setLevel(logging.ERROR)
     app.configure(anthropic.Anthropic(), model, Clock(), voice)
-    uvicorn.run(app.app, host="127.0.0.1", port=app.PORT)
+    uvicorn.run(app.app, host=host, port=app.PORT)
 
 
 def chat(phone: str) -> None:
@@ -108,7 +108,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="receptionist")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("seed", help="recreate the database with the synthetic data (erases the current one)")
-    commands.add_parser("serve", help=f"run the web pages on http://localhost:{app.PORT} (uses the paid API)")
+    commands.add_parser("setup", help="download the speech models (SHA256 checked) and create the database if missing")
+    serve_parser = commands.add_parser("serve", help=f"run the web pages on http://localhost:{app.PORT} (uses the paid API)")
+    serve_parser.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: this machine only)")
     chat_parser = commands.add_parser("chat", help="talk to the agent in the terminal (uses the paid API)")
     chat_parser.add_argument("--phone", required=True, type=_caller_id, help="caller ID, as in +13125550111")
     auth_parser = commands.add_parser("google-auth", help="sign in to Google Calendar in the browser and save the token")
@@ -116,6 +118,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "seed":
         seed()
+        return
+    if args.command == "setup":
+        try:
+            setup.run()
+        except setup.SetupError as error:
+            parser.exit(1, f"receptionist setup: {error}\n")
         return
     if args.command == "google-auth":
         from receptionist import calendar_google  # Only this command needs the Google libraries loaded.
@@ -128,7 +136,7 @@ def main() -> None:
         return
     try:
         if args.command == "serve":
-            serve()
+            serve(args.host)
         else:
             chat(args.phone)
     except ValueError as error:

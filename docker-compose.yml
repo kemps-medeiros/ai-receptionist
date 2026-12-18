@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    image: ai-receptionist
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"  # This machine only: the pages have no login.
+    volumes:
+      - models:/app/models
+      - data:/app/data
+    restart: unless-stopped
+
+volumes:
+  models:
+  data:

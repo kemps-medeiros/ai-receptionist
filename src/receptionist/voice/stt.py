@@ -31,8 +31,12 @@ class Transcriber:
             raise ValueError(f"set WHISPER_DEVICE to one of: {', '.join(COMPUTE_TYPES)}")
         if device == "cuda":
             _load_cuda_libraries()
+        name = os.environ.get("WHISPER_MODEL") or "small.en"
+        # `receptionist setup` puts the models it knows in models/whisper/<name>, with their SHA256
+        # checked. Any other one, faster-whisper downloads the first time.
+        local = MODELS_DIR / name
         self._model = WhisperModel(
-            os.environ.get("WHISPER_MODEL") or "small.en",  # Downloaded the first time.
+            str(local) if (local / "model.bin").exists() else name,
             device=device,
             compute_type=COMPUTE_TYPES[device],
             cpu_threads=int(os.environ.get("WHISPER_THREADS") or 4),
