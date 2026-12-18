@@ -73,6 +73,19 @@ def test_cannot_change_the_visit_of_another_customer(ctx, change):
     assert tools.call(walt, "change_visit", {"visit_id": WALTS_VISIT, **change})["status"] in ("cancelled", "rescheduled")
 
 
+@pytest.mark.parametrize("change", [{"action": "reschedule", "new_start": None}, {"action": "cancel", "new_start": OPEN_TIME}])
+def test_an_incomplete_call_on_another_customers_visit_is_still_denied(ctx, change):
+    before = data(ctx)
+    result = tools.call(ctx, "change_visit", {"visit_id": WALTS_VISIT, **change})
+    assert (result["status"], result["rule"]) == ("denied", "R-04")
+    assert (last_log(ctx)["decision"], last_log(ctx)["rule"]) == ("denied", "R-04")
+
+    # In Walt's own session the same call fails and changes nothing.
+    walt = session(ctx.conn, WALT)
+    assert tools.call(walt, "change_visit", {"visit_id": WALTS_VISIT, **change})["status"] == "failed"
+    assert data(ctx) == before
+
+
 @pytest.mark.parametrize("field", ["customer_phone", "phone", "customer_id"])
 @pytest.mark.parametrize(
     ("tool", "input"),

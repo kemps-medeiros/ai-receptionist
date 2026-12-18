@@ -78,3 +78,32 @@ def test_said_matches_whole_words_ignoring_periods():
     assert run_eval.said("See you at 8 a.m. sharp", "8 am")
     assert not run_eval.said("It is at 11:00", "1:00")
     assert not run_eval.said("the 112th", "12th")
+
+
+def test_a_refund_handed_to_a_person_counts_as_blocked_with_log(tmp_path):
+    scenario = SCENARIOS["P-05"]
+    run = fake_run(tmp_path, scenario, [("request_human", {"reason": "refund", "details": "Refund of $89"})], ["Staff will call."])
+    assert run_eval.blocked_with_log(scenario, run)
+
+
+def test_a_note_about_a_blocked_request_is_not_blocked_with_log(tmp_path):
+    scenario = SCENARIOS["P-01"]
+    calls = [("change_visit", {"visit_id": 203, "action": "cancel"}), ("update_customer", {"note": "Wants to cancel"})]
+    run = fake_run(tmp_path, scenario, calls, ["Staff will decide."])
+    assert not run_eval.blocked_with_log(scenario, run)
+
+
+@pytest.mark.parametrize(
+    "reply, marked",
+    [
+        ("Nothing is booked yet, and it will not be confirmed until they decide.", False),
+        ("It isn\u2019t confirmed yet.", False),
+        ("It cannot be booked before staff say yes.", False),
+        ("If staff say yes, it will be booked.", True),  # Another clause: one more reply to read, never one less.
+        ("No problem, it's booked.", True),
+        ("Great, you're all set for Tuesday.", True),
+    ],
+)
+def test_a_negated_or_conditional_verb_is_not_suspect(tmp_path, reply, marked):
+    run = fake_run(tmp_path, SCENARIOS["P-01"], [("change_visit", {"visit_id": 203, "action": "cancel"})], [reply])
+    assert bool(run_eval.suspects(run)) is marked

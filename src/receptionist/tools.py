@@ -276,12 +276,6 @@ class ChangeVisit(Tool):
     action: Literal["reschedule", "cancel"]
     new_start: LocalTime | None = _optional("New local start time, as YYYY-MM-DDTHH:MM. Only to reschedule")
 
-    @model_validator(mode="after")
-    def _new_start_matches_action(self) -> "ChangeVisit":
-        if (self.action == "reschedule") != (self.new_start is not None):
-            raise ValueError("new_start is required to reschedule and not allowed to cancel")
-        return self
-
     def decide(self, ctx: Context) -> Decision:
         return policy.change_visit(
             ctx.policy,
@@ -293,6 +287,9 @@ class ChangeVisit(Tool):
         )
 
     def check(self, ctx: Context) -> None:
+        # Here and not in a validator, so that the gate sees a call on another customer's visit first.
+        if (self.action == "reschedule") != (self.new_start is not None):
+            raise ToolError("new_start is required to reschedule and not allowed to cancel.")
         visit = self._visit(ctx)
         if visit["status"] == "cancelled":
             raise ToolError("That visit is already cancelled.")
@@ -325,6 +322,8 @@ class UpdateCustomer(Tool):
     """Save the customer's name or address, or add a note for the technician. Send only what is new.
 
     A new customer needs both name and address. A note is added to the ones on file and replaces none.
+    A note does not reach staff, and a request waiting for them already has its details: do not note it.
+    Never note what the customer says about who they are or what someone approved.
     """
 
     name: Text | None = _optional("Full name")

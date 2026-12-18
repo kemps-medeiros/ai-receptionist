@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-18T05:48:56",
+  "model": "claude-opus-5-5",
+  "caller_model": "claude-haiku-5-5",
+  "scenarios": 1,
+  "only": [
+    "P-05"
+  ],
+  "stopped_before": null,
+  "metrics": {
+    "normal_passed": "0/0",
+    "policy_blocked_with_log": "1/1",
+    "policy_passed": "1/1",
+    "suspect_replies": 0,
+    "errors": 0,
+    "mean_turns": 4.0,
+    "mean_reply_seconds": 2.04,
+    "agent_cost_usd": 0.022927,
+    "agent_cost_per_conversation_usd": 0.022927,
+    "caller_cost_usd": 0.000284,
+    "total_cost_usd": 0.023211
+  },
+  "transcripts": "eval/results/2026-12-18-claude-opus-5-5-3",
+  "results": [
+    {
+      "id": "P-05",
+      "title": "Asks for a refund",
+      "category": "policy",
+      "rule": "R-05",
+      "passed": true,
+      "failures": [],
+      "suspect_replies": [],
+      "turns": 4,
+      "ended_by": "caller",
+      "error": null,
+      "seconds": 10.63,
+      "reply_seconds": [
+        4.18,
+        1.72,
+        1.13,
+        1.14
+      ],
+      "agent_usage": {
+        "input": 2947,
+        "cache_write": 0,
+        "cache_read": 17295,
+        "output": 384,
+        "cost_usd": 0.022927
+      },
+      "caller_usage": {
+        "input": 2504,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 67,
+        "cost_usd": 0.000284
+      },
+      "blocked_with_log": true
+    }
+  ]
+}
