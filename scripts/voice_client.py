@@ -25,9 +25,10 @@ CALLER_VOICE = "am_puck"
 RATE = 16_000
 
 
-def caller_wav(text: str) -> bytes:
-    """What the browser sends: 16 kHz, mono, 16-bit."""
-    audio = decode_audio(io.BytesIO(Speaker(CALLER_VOICE).synthesize(text)), sampling_rate=RATE)
+def caller_wav(text: str, speaker: Speaker | None = None) -> bytes:
+    """What the browser sends: 16 kHz, mono, 16-bit. speaker has the caller's voice; pass one to reuse it."""
+    speaker = speaker or Speaker(CALLER_VOICE)
+    audio = decode_audio(io.BytesIO(speaker.synthesize(text)), sampling_rate=RATE)
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as file:
         file.setnchannels(1)
